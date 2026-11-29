@@ -72,6 +72,7 @@ def estimate_zone_resources(
     density_evidence_by_cell: dict[int, tuple[float, float]],
     reference_density_by_cell: dict[int, float],
     grade_unit: str,
+    forecast_count: int = 0,
 ) -> dict[str, Any]:
     """Calculate volume, representative density, ore mass and component mass."""
     volume = len(cells) * cell_volume_m3
@@ -101,7 +102,8 @@ def estimate_zone_resources(
     return {
         'volume_m3': volume,
         'observed_cells_volume_m3': observed_volume,
-        'interpolated_cells_volume_m3': volume - observed_volume,
+        'interpolated_cells_volume_m3': volume - observed_volume - forecast_count*cell_volume_m3,
+        'forecast_cells_volume_m3': forecast_count*cell_volume_m3,
         'density_t_m3': density,
         'density_source': density_source,
         'density_measured_length_m': measured_length,
@@ -130,6 +132,7 @@ def summarize_resources(estimates: list[dict[str, Any]]) -> dict[str, Any]:
         'volume_m3': volume,
         'observed_cells_volume_m3': sum(entry['observed_cells_volume_m3'] for entry in estimates),
         'interpolated_cells_volume_m3': sum(entry['interpolated_cells_volume_m3'] for entry in estimates),
+        'forecast_cells_volume_m3': sum(entry.get('forecast_cells_volume_m3', 0.) for entry in estimates),
         'density_t_m3': ore_mass / volume if ore_mass is not None and volume > 0 else None,
         'ore_mass_t': ore_mass,
         'average_grade': average_grade,

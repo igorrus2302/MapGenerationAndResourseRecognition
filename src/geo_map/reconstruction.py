@@ -13,6 +13,7 @@ from typing import Any
 
 from .boreholes import point as borehole_point
 from .geophysical_observations import geophysical_rows
+from .recognition_geometry import forecast_extensions
 from .resource_estimates import CoreDensities, estimate_zone_resources, reference_densities, summarize_resources
 
 
@@ -283,6 +284,9 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
         points_by_slice = defaultdict(list)
         positive_cells = defaultdict(set)
         positives_by_slice = defaultdict(list)
+        anchors_by_target = defaultdict(list)
+        negative_cells = set()
+        negative_entries = []
         direct_grade_totals = defaultdict(lambda: [0.0, 0.0])
         direct_density_totals = defaultdict(lambda: [0.0, 0.0])
         for source, sites, site_key, _, assay_table in paths:
@@ -308,6 +312,7 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
                     entry = (position, (source,row[site_key]), grade, target['target_id'] if target else None)
                     points_by_slice[index//plane].append(entry)
                     if target:
+                        anchors_by_target[target['target_id']].append((index, position, grade))
                         positive_cells[index].add(target['target_id'])
                         positives_by_slice[index//plane].append(entry)
                         direct_grade_totals[index][0] += grade * length
@@ -317,6 +322,9 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
                         portion = length / (row['to_m'] - row['from_m'])
                         direct_density_totals[index][0] += sample_density[0] * portion
                         direct_density_totals[index][1] += sample_density[1] * portion
+                    else:
+                        negative_cells.add(index)
+                        negative_entries.append((index, position))
         predicted = {index: (2, set(ids)) for index, ids in positive_cells.items()}
         grades_by_cell = {
             index: total / length
@@ -324,11 +332,11 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
         }
         for layer, positives in positives_by_slice.items():
             if len({p[1] for p in positives}) < 2:
-                continue  # No lateral extrapolation from a single intersection.
+                continue  # Interpolation requires at least two independent sites.
             if not positives:
                 continue
             for index in range(layer*plane, (layer+1)*plane):
-                if index in predicted or support[index] == -1:
+                if index in predicted or index in negative_cells or support[index] == -1:
                     continue
                 xyz = grid.center(index)
                 if all(math.dist(xyz,p[0]) > mineral_radius for p in positives):
@@ -350,6 +358,28 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
                     predicted[index] = (1,{p[2] for p in yes})
                     grades_by_cell[index] = grade
         target_lookup = {t['target_id']: t for t in mineral_targets}
+        # Distinguish bounded shape hypotheses (3) from multi-site interpolation (1)
+        # and actual positive intersections (2). Mixed coarse blocks retain direct evidence.
+        negative_by_slice = defaultdict(list)
+        for index, position in negative_entries:
+            if index not in positive_cells:
+                negative_by_slice[index//plane].append(position)
+        forecast_details = {}
+        survey_spacing = math.sqrt(width*height / max(1, len(holes)+len(trenches)))
+        for target in mineral_targets:
+            tid = target['target_id']
+            candidates, details = forecast_extensions(
+                grid, target, rule, anchors_by_target[tid], lithology, support, rock_index,
+                negative_cells, negative_by_slice, survey_spacing)
+            if details and candidates:
+                forecast_details[tid] = details
+            for index, grade in candidates.items():
+                if index not in predicted:
+                    predicted[index] = (3, {tid})
+                    grades_by_cell[index] = grade
+                elif predicted[index][0] == 3:
+                    predicted[index][1].add(tid)
+                    grades_by_cell[index] = max(grades_by_cell[index], grade)
         # Connected regions, with the same measured interval joining diagonal cells.
         by_target = defaultdict(set)
         for index,(status,ids) in predicted.items():
@@ -374,9 +404,12 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
             bounds = [(round(min(p[k] for p in axes)*step,4), round((max(p[k] for p in axes)+1)*step,4))
                       for k,step in enumerate(grid.steps)]
             observed = sum(predicted[i][0] == 2 for i in component)
+            interpolated = sum(predicted[i][0] == 1 for i in component)
+            forecast = len(component)-observed-interpolated
             resources = estimate_zone_resources(
                 cells=component,
                 observed_count=observed,
+                forecast_count=forecast,
                 cell_volume_m3=cell_volume,
                 grades_by_cell=grades_by_cell,
                 density_evidence_by_cell=direct_density_totals,
@@ -396,12 +429,17 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
                                                  for t in evidence],
                           'signals': sorted({s for t in evidence for s in t['supporting_signals']}),
                           'bounds_m': {'x': bounds[0], 'y': bounds[1], 'elevation': [top-bounds[2][1],top-bounds[2][0]]},
-                          'observed_cell_count': observed, 'interpolated_cell_count': len(component)-observed,
+                          'observed_cell_count': observed, 'interpolated_cell_count': interpolated,
+                          'forecast_cell_count': forecast,
+                          'forecast_models': [{**forecast_details[tid], 'forecast_cell_count': sum(
+                              predicted[i][0] == 3 and tid in predicted[i][1] for i in component)}
+                              for tid in sorted(ids) if tid in forecast_details and any(
+                                  predicted[i][0] == 3 and tid in predicted[i][1] for i in component)],
                           'resources': resources,
                           'cells': [[i,predicted[i][0]] for i in sorted(component)]})
 
     deposit_estimates = _summarize_deposit_estimates(zones)
-    return {'data_kind': 'reconstructed_geological_map', 'schema_version': '1.2', 'campaign': campaign,
+    return {'data_kind': 'reconstructed_geological_map', 'schema_version': '1.3', 'campaign': campaign,
             'dimensions': {'width_m': width,'height_m': height,'top_elevation_m': top,'bottom_elevation_m': bottom,
                            'width_cells': nx,'height_cells': ny,'depth_cells': nz,'cell_size_x_m': dx,'cell_size_y_m': dy,'depth_step_m': dz},
             'grid_order': 'z_y_x', 'vertical_reference': 'common_observed_elevation_datum',
@@ -411,11 +449,14 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
             'soil_anomalies': [t for t in targets if t['kind']=='soil_anomaly'],
             'parameters': {'geology_radius_m': geology_radius,'mineral_radius_m': mineral_radius,
                            'minimum_interpolation_sites': 2, 'mineral_corridor_m': corridor, 'rock_codes': '0=unknown; 1-based index into rock_catalog',
-                           'support_codes': '-1=above_surface; 0=unknown; 1=interpolated; 2=intersects_observation'},
+                           'support_codes': '-1=above_surface; 0=unknown; 1=interpolated; 2=intersects_observation',
+                           'mineral_support_codes': '0=unclassified; 1=multi_site_interpolation; 2=positive_intersection; 3=shape_hypothesis',
+                           'forecast_method': 'bounded_catalog_shape_with_lithology_and_negative_assay_constraints'},
             'summary': {'cell_count': grid.size,'observed_lithology_cells': support.count(2),
                         'interpolated_lithology_cells': support.count(1),'unknown_cells': support.count(0),
                         'above_surface_cells': support.count(-1),'mineral_zone_count': len(zones),
                         'estimated_deposit_count': len(zones), 'mineral_types': len(deposit_estimates),
                         'unplaced_target_count': len({t['target_id'] for group in positive_targets.values() for t in group} - {target for z in zones for target in z['target_ids']}),
                         'observed_mineral_cells': sum(z['observed_cell_count'] for z in zones),
-                        'interpolated_mineral_cells': sum(z['interpolated_cell_count'] for z in zones)}}
+                        'interpolated_mineral_cells': sum(z['interpolated_cell_count'] for z in zones),
+                        'forecast_mineral_cells': sum(z['forecast_cell_count'] for z in zones)}}

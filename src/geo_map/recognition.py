@@ -14,6 +14,7 @@ from typing import Any
 
 from .boreholes import point as borehole_point
 from .reconstruction import reconstruct_map
+from .prospectivity import find_prospects, MIN_FAMILIES
 from .recognition_geophysics import GEOPHYSICAL_SIGNALS, DownholeGammaEvidence, DownholeMagneticEvidence, GeophysicalEvidence
 from .recognition_terrain import SHALLOW_DEPTH_M, TERRAIN_SIGNALS, TerrainEvidence
 
@@ -370,11 +371,20 @@ def recognize_deposits(observations: dict[str, Any], mineral_catalog: dict[str, 
     targets.sort(key=target_order)
     for index, target in enumerate(targets, 1):
         target["target_id"] = f"TARGET-{index:04d}"
+    reconstructed = reconstruct_map(observations, targets, mineral_catalog, rock_catalog=rock_catalog)
+    prospects = find_prospects(observations, reconstructed, targets, mineral_catalog, geophysics, gamma_log, magnetic_log)
+    reconstructed['schema_version'] = '1.4'
+    reconstructed['prospective_areas'] = prospects
+    reconstructed['parameters']['prospectivity'] = {'minimum_independent_families': MIN_FAMILIES,
+        'spatial_reference': 'horizontal_projection_only', 'excluded': 'reconstructed_ore_columns'}
+    reconstructed['summary']['prospective_area_count'] = len(prospects)
+    reconstructed['summary']['prospective_surface_cell_count'] = sum(len(a['surface_cells']) for a in prospects)
     return {
-        "data_kind": "exploration_recognition", "schema_version": "1.5", "campaign": campaign,
-        "reconstructed_map": reconstruct_map(observations, targets, mineral_catalog, rock_catalog=rock_catalog),
+        "data_kind": "exploration_recognition", "schema_version": "1.6", "campaign": campaign,
+        "reconstructed_map": reconstructed,
         "vertical_reference": "depth_positive_down_from_surface", "targets": targets,
         "summary": {"mineralized_intervals": len(targets) - len(soil), "soil_anomalies": len(soil),
+                    "prospective_area_count": len(prospects),
                     "targets_with_terrain_context": sum("terrain_context" in item for item in targets),
                     "targets_supported_by_terrain": sum(not TERRAIN_SIGNALS.isdisjoint(item["supporting_signals"]) for item in targets),
                     "geophysical_anomaly_count": len(geophysics.anomalies),

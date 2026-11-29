@@ -72,6 +72,7 @@ def main() -> None:
     summary = result["summary"]
     print(f"Минерализованных интервалов: {summary['mineralized_intervals']}")
     print(f"Почвенных аномалий: {summary['soil_anomalies']}")
+    print(f"Перспективных участков без прямого подтверждения: {summary['prospective_area_count']}")
     print(f"Целей с дополнительным признаком рельефа: {summary['targets_supported_by_terrain']}")
     print(f"Геофизических аномалий: {summary['geophysical_anomaly_count']}")
     print(f"Целей с поддержкой геофизики: {summary['targets_supported_by_geophysics']}")

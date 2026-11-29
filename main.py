@@ -214,6 +214,7 @@ def run_expedition(data: dict, output: Path, observation_config: dict, observati
     print(f"Файлы отдельных объектов: {observation_path.parent / 'objects' / 'index.json'}")
     print(f"Минерализованных интервалов: {recognition['summary']['mineralized_intervals']}")
     print(f"Почвенных аномалий: {recognition['summary']['soil_anomalies']}")
+    print(f"Перспективных участков без прямого подтверждения: {recognition['summary']['prospective_area_count']}")
     print(f"Целей с дополнительным признаком рельефа: {recognition['summary']['targets_supported_by_terrain']}")
     print(f"Геофизических аномалий: {recognition['summary']['geophysical_anomaly_count']}")
     print(f"Целей с поддержкой геофизики: {recognition['summary']['targets_supported_by_geophysics']}")

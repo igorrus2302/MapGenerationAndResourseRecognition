@@ -11,6 +11,11 @@ RECONSTRUCTION_STYLES = r'''
     .reconstruction-svg [data-voxel]:hover { stroke:var(--ink); stroke-width:1.5; }
     .reconstruction-svg [data-selected="true"] { stroke:var(--highlight); stroke-width:1.8; }
     .reconstruction-legend { display:flex; gap:8px 14px; flex-wrap:wrap; margin:12px 0 0; font-size:12px; color:var(--muted); }
+    .reconstruction-svg [data-prospect]:hover { stroke:#92400e; stroke-width:2; }
+    .reconstruction-svg [data-prospect][data-active="true"] { stroke:#92400e; stroke-width:2; fill-opacity:.4; }
+    .prospect-observations { margin-top:8px; font-size:12px; line-height:1.5; }
+    .prospect-observations summary { cursor:pointer; color:var(--ink); }
+    .prospect-observations ul { margin:7px 0; padding-left:18px; max-height:180px; overflow:auto; }
     .reconstruction-legend span { display:inline-flex; align-items:center; gap:5px; }
     .reconstruction-legend i { width:13px; height:13px; display:inline-block; border:1px solid var(--line); }
     .deposit-count-panel { margin-bottom:18px; }
@@ -39,6 +44,7 @@ RECONSTRUCTION_HTML = r'''
         <div class="panel-card reconstruction-panel">
           <div class="reconstruction-controls">
             <label>Ископаемое<select id="reconstructionMineral"><option value="">Все ископаемые</option></select></label>
+            <label>Поддержка наблюдениями<select id="reconstructionEvidence"><option value="all" selected>Все результаты</option><option value="interpolated">Без прогноза формы</option><option value="observed">Только положительные пробы</option><option value="prospective">Только перспективные участки</option></select></label>
             <div class="reconstruction-actions">
               <button id="reconstructionRotateLeft" type="button">↺ Повернуть</button>
               <button id="reconstructionRotateRight" type="button">Повернуть ↻</button>
@@ -47,6 +53,7 @@ RECONSTRUCTION_HTML = r'''
           </div>
           <svg id="reconstructionSvg" class="reconstruction-svg" viewBox="0 0 760 490" role="img" aria-label="Рудные зоны. Перетаскивайте мышью для вращения, колесом меняйте масштаб."></svg>
           <div id="reconstructionLegend" class="reconstruction-legend"></div>
+          <div id="reconstructionProspectDetail" class="selection-detail hidden"></div>
         </div>
       </div>
 '''
@@ -62,7 +69,7 @@ MINERALS_PANEL = r'''
         <h3>Оценка объёма и массы залежей</h3>
         <div class="table-scroll">
           <table class="observation-table">
-            <thead><tr><th>Полезное ископаемое</th><th>Зоны, шт.</th><th>Объём, м³</th><th>Масса породы, т</th><th>Среднее содержание</th><th>Масса компонента</th><th>Рудные зоны</th></tr></thead>
+            <thead><tr><th>Полезное ископаемое</th><th>Зоны, шт.</th><th>Модельный объём, м³</th><th>Из него прогноз, м³</th><th>Оценочная масса породы, т</th><th>Модельное содержание</th><th>Масса компонента</th><th>Рудные зоны</th></tr></thead>
             <tbody id="mineralDepositEstimates"></tbody>
           </table>
         </div>
@@ -73,7 +80,9 @@ MINERALS_PANEL = r'''
       </div>
       <div class="panel-card" style="margin-top:18px">
         <h3>Перспективные участки без прямого подтверждения</h3>
-        <p class="muted">Почвенные и геофизические аномалии не считаются найденными залежами без положительных анализов керна или канавных проб.</p>
+        <p class="muted">Участки выделены по совпадению разных семейств признаков. Границы — только горизонтальная область наблюдений, а не контур залежи. Вид ископаемого, глубина, объём и масса не установлены.</p>
+        <div class="table-scroll"><table class="observation-table"><thead><tr><th>Участок</th><th>X / Y, м</th><th>Совпавшие семейства</th><th>Площадь проекции, м²</th><th>Ячейки без траектории скважины</th><th>Наблюдения</th></tr></thead><tbody id="prospectiveAreaList"></tbody></table></div>
+        <h3 style="margin-top:18px">Отдельные аномалии</h3>
         <div id="mineralAnomaliesSummary" class="selection-detail"></div>
         <div class="table-scroll"><table class="observation-table"><thead><tr><th>Проба</th><th>Компонент</th><th>X / Y, м</th><th>Результат / порог</th></tr></thead><tbody id="mineralAnomalyList"></tbody></table></div>
       </div>
@@ -90,7 +99,7 @@ RECONSTRUCTION_SCRIPT = r'''
         element('downloadReconstructedMap').classList.remove('hidden');
         element('mineralsEmpty').classList.add('hidden');
         element('mineralsContent').classList.remove('hidden');
-        const d = model.dimensions, s = model.summary, zones = model.mineral_zones;
+        const d = model.dimensions, s = model.summary, zones = model.mineral_zones, prospects = model.prospective_areas??[];
         const nx = d.width_cells, ny = d.height_cells, nz = d.depth_cells, plane = nx*ny;
         const dx = d.cell_size_x_m, dy = d.cell_size_y_m, dz = d.depth_step_m;
         const numberFormat = new Intl.NumberFormat('ru-RU', {maximumFractionDigits: 2});
@@ -106,10 +115,10 @@ RECONSTRUCTION_SCRIPT = r'''
           if(!resources)return '<p class="muted">Для оценки массы пересчитайте распознавание.</p>';
           return '<p><strong>Оценочный объём:</strong> '+quantity(resources.volume_m3)+' м³'+
             ' · <strong>Масса минерализованной породы:</strong> '+quantity(resources.ore_mass_t)+(resources.ore_mass_t==null?'':' т')+
-            '<br><strong>Среднее содержание:</strong> '+gradeText(resources)+' · <strong>Масса компонента:</strong> '+componentMass(resources.component_mass_t)+
+            '<br><strong>Модельное среднее содержание:</strong> '+gradeText(resources)+' · <strong>Масса компонента:</strong> '+componentMass(resources.component_mass_t)+
             '<br><strong>Принятая плотность:</strong> '+quantity(resources.density_t_m3)+(resources.density_t_m3==null?'':' т/м³')+
             ' ('+escape(densitySource[resources.density_source]||'нет данных')+')'+
-            '<br><strong>Объём ячеек с пересечёнными пробами:</strong> '+quantity(resources.observed_cells_volume_m3)+' м³ · <strong>Объём интерполированных ячеек:</strong> '+quantity(resources.interpolated_cells_volume_m3)+' м³</p>';
+            '<br><strong>Объём ячеек с пересечёнными пробами:</strong> '+quantity(resources.observed_cells_volume_m3)+' м³ · <strong>Объём интерполированных ячеек:</strong> '+quantity(resources.interpolated_cells_volume_m3)+' м³ · <strong>Объём гипотезы формы:</strong> '+quantity(resources.forecast_cells_volume_m3??0)+' м³</p>';
         };
         const coords = i => [i%nx, Math.floor(i/nx)%ny, Math.floor(i/plane)];
         const ore = new Map();
@@ -128,22 +137,33 @@ RECONSTRUCTION_SCRIPT = r'''
                   resources:{volume_m3:group.reduce((sum,zone)=>sum+zone.cells.length*dx*dy*dz,0)}};
         });
         const mineralOptions = '<option value="">Все ископаемые</option>' + minerals.map(z => '<option value="'+escape(z.mineral_id)+'">'+escape(z.name)+'</option>').join('');
-        const filter = element('reconstructionMineral'), resultsFilter = element('mineralResultsFilter');
+        const filter = element('reconstructionMineral'), resultsFilter = element('mineralResultsFilter'), evidenceFilter = element('reconstructionEvidence');
         filter.innerHTML = mineralOptions;
         resultsFilter.innerHTML = '<option value="">Все ископаемые</option>' + deposits.map(z => '<option value="'+escape(z.mineral_id)+'">'+escape(z.name)+' · залежей: '+z.estimated_deposit_count+'</option>').join('');
         element('mineralDepositEstimates').innerHTML = deposits.length ? deposits.map(z =>
           '<tr data-mineral-estimate="'+escape(z.mineral_id)+'"><td><span class="deposit-mineral"><i style="background:'+escape(z.color)+'"></i>'+escape(z.name)+' · '+escape(z.analyte)+'</span></td>'+
           '<td class="deposit-count">'+fmt(z.estimated_deposit_count)+'</td><td data-resource-volume>'+quantity(z.resources?.volume_m3)+'</td>'+
-          '<td data-resource-ore-mass>'+quantity(z.resources?.ore_mass_t)+'</td><td>'+gradeText(z.resources)+'</td><td data-resource-component-mass>'+componentMass(z.resources?.component_mass_t)+'</td>'+
+          '<td data-resource-forecast-volume>'+quantity(z.resources?.forecast_cells_volume_m3??0)+'</td><td data-resource-ore-mass>'+quantity(z.resources?.ore_mass_t)+'</td><td>'+gradeText(z.resources)+'</td><td data-resource-component-mass>'+componentMass(z.resources?.component_mass_t)+'</td>'+
           '<td><button type="button" data-deposit-mineral="'+escape(z.mineral_id)+'">Показать зоны</button></td></tr>'
-        ).join('') : '<tr><td colspan="7">Залежи по имеющимся наблюдениям не выделены.</td></tr>';
+        ).join('') : '<tr><td colspan="8">Залежи по имеющимся наблюдениям не выделены.</td></tr>';
         const cards = values => values.map(([v,l]) => '<div class="metric-card"><strong>'+escape(v)+'</strong><span>'+escape(l)+'</span></div>').join('');
-        element('mineralResultsMetrics').innerHTML = cards([[s.mineral_types,'видов ископаемых'],[s.estimated_deposit_count ?? s.mineral_zone_count,'предполагаемых залежей'],[s.observed_mineral_cells,'ячеек с положительными пробами'],[s.interpolated_mineral_cells,'оценённых рудных ячеек']]);
+        element('mineralResultsMetrics').innerHTML = cards([[s.mineral_types,'видов ископаемых'],[s.estimated_deposit_count ?? s.mineral_zone_count,'предполагаемых залежей'],[s.observed_mineral_cells,'ячеек с положительными пробами'],[s.interpolated_mineral_cells,'интерполированных ячеек'],[s.forecast_mineral_cells??0,'предполагаемых ячеек'],[prospects.length,'перспективных участков']]);
         const svg = element('reconstructionSvg');
         const supportLabels = {'-1':'Выше оценённой поверхности','0':'Нет данных','1':'Интерполировано','2':'Пересекает наблюдение'};
-        let selectedVoxel = null;
+        let selectedVoxel = null, selectedProspect = null;
+        const prospectFamilies = {geochemistry:'Геохимия',magnetic:'Магнитные измерения',radiometry:'Радиометрия',geology:'Геологические признаки'};
+        const prospectMethods = {soil_geochemistry:'Почвенные пробы',surface_magnetic:'Магнитная съёмка',surface_gamma:'Гамма-съёмка',downhole_gamma:'Гамма-каротаж',downhole_magnetic:'Магнитный каротаж',outcrop:'Обнажения пород',observed_fault:'Наблюдаемый разлом',observed_contact:'Контакт пород',terrain_depression:'Рельеф'};
+        const prospectMethodsText = area => area.methods.map(m=>prospectMethods[m]??m).join(', ');
+        const prospectFamilyText = area => area.families.map(m=>prospectFamilies[m]??m).join(', ');
+        const showProspects = () => evidenceFilter.value==='prospective' || (!filter.value && !['observed','interpolated'].includes(evidenceFilter.value));
+        function drawProspectDetail() {
+          const el=element('reconstructionProspectDetail'), area=prospects.find(p=>p.prospect_id===selectedProspect);
+          el.classList.toggle('hidden',!area || !showProspects());
+          el.textContent=area?area.prospect_id+' · '+prospectFamilyText(area)+' · '+area.max_coincident_families+' совпавших семейства · глубина и запасы не определены':'';
+        }
         function matching(i) {
-          return (ore.get(i)||[]).filter(({zone}) => (!filter.value || zone.mineral_id===filter.value));
+          if(evidenceFilter.value==='prospective')return [];
+          return (ore.get(i)||[]).filter(({zone,status}) => (!filter.value || zone.mineral_id===filter.value) && (evidenceFilter.value==='observed'?status===2:evidenceFilter.value==='interpolated'?status!==3:true));
         }
         const legend = (color,label) => '<span><i style="background:'+escape(color)+'"></i>'+escape(label)+'</span>';
         function cellTitle(i) {
@@ -151,7 +171,7 @@ RECONSTRUCTION_SCRIPT = r'''
           const info = ['X: '+fmt(x*dx)+'–'+fmt((x+1)*dx)+' м · Y: '+fmt(y*dy)+'–'+fmt((y+1)*dy)+' м',
             'Высота: '+fmt(d.top_elevation_m-(z+1)*dz)+'…'+fmt(d.top_elevation_m-z*dz)+' м',
             'Порода: '+(r?.name || 'не определена'), 'Основание: '+supportLabels[model.lithology_support[i]]];
-          const finds = (ore.get(i)||[]).map(({zone,status}) => zone.analyte+' · '+zone.zone_id+' · '+(status===2?'положительная проба пересекает ячейку':'интерполированное продолжение'));
+          const finds = (ore.get(i)||[]).map(({zone,status}) => zone.analyte+' · '+zone.zone_id+' · '+(status===2?'положительная проба пересекает ячейку':status===1?'интерполяция между участками':'гипотеза формы (не подтверждена пробой)'));
           return escape(info.concat(finds).join('\n'));
         }
         // Match the true-map controls, but render only cells assigned to mineral zones.
@@ -189,29 +209,41 @@ RECONSTRUCTION_SCRIPT = r'''
           for(const x of [0,width]) for(const y of [0,height]) edge([x,y,0],[x,y,depth]);
           let out='<g data-model-outline="true" fill="none" stroke="#b3b2a4" stroke-width=".8" pointer-events="none">'+outline.join('')+'</g>';
           const faces=[];
-          function addFace(vertices,fill,opacity,i,title) {
+          function addFace(vertices,fill,opacity,i,title,status) {
             const points=vertices.map(p=>point(...p));
-            faces.push({points,fill,opacity,i,title,depth:points.reduce((sum,p)=>sum+p.depth,0)/points.length});
+            faces.push({points,fill,opacity,i,title,status,depth:points.reduce((sum,p)=>sum+p.depth,0)/points.length});
           }
           for(const i of ore.keys()) {
-            const match=matching(i)[0];
+            const match=matching(i).sort((a,b)=>({2:0,1:1,3:2}[a.status]??3)-({2:0,1:1,3:2}[b.status]??3))[0];
             if(!match)continue;
             const [ix,iy,iz]=coords(i), x=ix*dx,y=iy*dy,z=iz*dz, X=x+dx,Y=y+dy,Z=z+dz;
-            const {zone,status}=match, c=escape(zone.color), op=status===2?.98:.65;
+            const {zone,status}=match, c=escape(zone.color), op=status===2?.98:status===1?.65:.30;
             const nearX=sin>=0?X:x, nearY=cos>=0?Y:y, title=cellTitle(i);
-            addFace([[x,y,z],[X,y,z],[X,Y,z],[x,Y,z]],c,op,i,title);
-            addFace([[x,nearY,z],[X,nearY,z],[X,nearY,Z],[x,nearY,Z]],c,op*.8,i,title);
-            addFace([[nearX,y,z],[nearX,Y,z],[nearX,Y,Z],[nearX,y,Z]],c,op*.65,i,title);
+            addFace([[x,y,z],[X,y,z],[X,Y,z],[x,Y,z]],c,op,i,title,status);
+            addFace([[x,nearY,z],[X,nearY,z],[X,nearY,Z],[x,nearY,Z]],c,op*.8,i,title,status);
+            addFace([[nearX,y,z],[nearX,Y,z],[nearX,Y,Z],[nearX,y,Z]],c,op*.65,i,title,status);
           }
           faces.sort((a,b)=>a.depth-b.depth);
-          out+=faces.map(({points,fill,opacity,i,title})=>'<polygon points="'+points.map(p=>p.x+','+p.y).join(' ')+'" fill="'+fill+'" fill-opacity="'+opacity+'" stroke="#64748b" stroke-width=".6" data-voxel="'+i+'"'+(i===selectedVoxel?' data-selected="true"':'')+'><title>'+title+'</title></polygon>').join('');
-          if(!faces.length)out+='<text x="380" y="245" text-anchor="middle" fill="#64748b">Нет рудных зон для отображения</text>';
-          svg.innerHTML=out;
+          out+=faces.map(({points,fill,opacity,i,title,status})=>'<polygon points="'+points.map(p=>p.x+','+p.y).join(' ')+'" fill="'+fill+'" fill-opacity="'+opacity+'" stroke="#64748b" stroke-width=".6"'+(status===3?' stroke-dasharray="2 2"':'')+' data-support="'+status+'" data-voxel="'+i+'"'+(i===selectedVoxel?' data-selected="true"':'')+'><title>'+title+'</title></polygon>').join('');
+          const visibleProspects=showProspects()?prospects:[];
+          // Prospect footprints are on the reference top plane (not at an inferred depth).
+          for(const area of visibleProspects) {
+            const title=escape(area.prospect_id+' · '+prospectMethodsText(area)+' · проекция X/Y, глубина неизвестна');
+            for(const i of area.surface_cells){
+              const x=(i%nx)*dx,y=Math.floor(i/nx)*dy;
+              const vertices=[[x,y,0],[x+dx,y,0],[x+dx,y+dy,0],[x,y+dy,0]].map(p=>point(...p));
+              const path='M '+vertices.map(p=>p.x+','+p.y).join(' L ')+' Z';
+              out+='<path d="'+path+'" fill="#f59e0b" fill-opacity=".2" stroke="#b45309" stroke-width="1.2" stroke-dasharray="4 2" data-prospect="'+escape(area.prospect_id)+'"'+(selectedProspect===area.prospect_id?' data-active="true"':'')+'><title>'+title+'</title></path>';
+            }
+          }
+          if(!faces.length&&!visibleProspects.length)out+='<text x="380" y="245" text-anchor="middle" fill="#64748b">Нет рудных зон для отображения</text>';
+          svg.innerHTML=out;drawProspectDetail();
         }
         function drawLegend() {
-          element('reconstructionLegend').innerHTML=minerals.filter(z=>!filter.value||filter.value===z.mineral_id).map(z=>legend(z.color,z.analyte)).join('');
+          element('reconstructionLegend').innerHTML=minerals.filter(z=>!filter.value||filter.value===z.mineral_id).map(z=>legend(z.color,z.analyte)).join('')+'<span><i style="background:#64748b;opacity:.98"></i>Положительная проба</span><span><i style="background:#64748b;opacity:.65"></i>Интерполяция</span><span><i style="background:#64748b;opacity:.3;border-style:dashed"></i>Гипотеза формы</span><span><i style="background:#f59e0b33;border:1px dashed #b45309"></i>Перспективный участок · проекция X/Y</span>';
         }
-        filter.addEventListener('change',()=>{selectedVoxel=null;drawVolume();drawLegend();});
+        filter.addEventListener('change',()=>{selectedVoxel=null;selectedProspect=null;if(evidenceFilter.value==='prospective'&&filter.value)evidenceFilter.value='all';drawVolume();drawLegend();});
+        evidenceFilter.addEventListener('change',()=>{selectedVoxel=null;selectedProspect=null;if(evidenceFilter.value==='prospective')filter.value='';drawVolume();drawLegend();});
         element('reconstructionRotateLeft').addEventListener('click',()=>{angle-=Math.PI/8;drawVolume();});
         element('reconstructionRotateRight').addEventListener('click',()=>{angle+=Math.PI/8;drawVolume();});
         element('reconstructionResetView').addEventListener('click',()=>{angle=defaultAngle;zoom=1;drawVolume();});
@@ -241,15 +273,17 @@ RECONSTRUCTION_SCRIPT = r'''
         },{passive:false});
         svg.addEventListener('click',event=>{
           if(suppressClick){suppressClick=false;return;}
+          const prospect=event.target.closest('[data-prospect]');
+          if(prospect){selectedProspect=prospect.dataset.prospect;selectedVoxel=null;drawVolume();return;}
           const v=event.target.closest('[data-voxel]');
-          if(v){selectedVoxel=Number(v.dataset.voxel);drawVolume();}
+          if(v){selectedProspect=null;selectedVoxel=Number(v.dataset.voxel);drawVolume();}
         });
         const labels={host_rock:'Вмещающая порода',observed_fault:'Разлом',steep_fault:'Крутой разлом',observed_contact:'Контакт пород',intrusive_rock:'Интрузия',compatible_core_properties:'Плотность и пористость',adjacent_positive_samples:'Смежные положительные пробы',nearby_soil_anomaly:'Почвенная аномалия',terrain_bauxite_depression:'Рельеф',terrain_exposed_host:'Обнажение',geophysics_magnetic:'Магнитная аномалия',geophysics_gamma:'Гамма-аномалия',downhole_gamma_anomaly:'Гамма-каротаж',downhole_magnetic_anomaly:'Магнитный каротаж'};
         function drawResults(){
           const list=zones.filter(z=>!resultsFilter.value||z.mineral_id===resultsFilter.value);
           element('mineralZoneList').innerHTML=list.length?list.map(z=>{
             const b=z.bounds_m;
-            return '<article class="zone-card" style="--zone-color:'+escape(z.color)+'"><h3>'+escape(z.name)+' · '+escape(z.analyte)+'</h3><div class="muted">'+escape(z.zone_id)+' · '+escape(z.sites.join(', '))+'</div><p><strong>Пиковое измеренное содержание:</strong> '+fmt(z.peak_measured_grade)+' '+escape(z.unit)+' (порог '+fmt(z.threshold)+')<br><strong>Пробы:</strong> '+z.sample_count+' · <strong>Ячейки:</strong> '+z.observed_cell_count+' по наблюдениям, '+z.interpolated_cell_count+' по интерполяции<br><strong>Границы сеточной зоны:</strong> X '+b.x.map(fmt).join('–')+' м, Y '+b.y.map(fmt).join('–')+' м, отметки '+b.elevation.map(fmt).join('…')+' м</p>'+resourceDetails(z.resources)+'<p><strong>Измеренные интервалы:</strong> '+(z.measured_intervals||[]).map(t=>escape(t.site_id)+' '+fmt(t.from_m)+'–'+fmt(t.to_m)+' м вдоль траектории').join(' · ')+'</p><p>'+z.signals.map(x=>'<span class="zone-tag">'+escape(labels[x]||x)+'</span>').join('')+'</p><button data-zone="'+escape(z.zone_id)+'">Показать на карте</button></article>';
+            return '<article class="zone-card" style="--zone-color:'+escape(z.color)+'"><h3>'+escape(z.name)+' · '+escape(z.analyte)+'</h3><div class="muted">'+escape(z.zone_id)+' · '+escape(z.sites.join(', '))+'</div><p><strong>Пиковое измеренное содержание:</strong> '+fmt(z.peak_measured_grade)+' '+escape(z.unit)+' (порог '+fmt(z.threshold)+')<br><strong>Пробы:</strong> '+z.sample_count+' · <strong>Ячейки:</strong> '+z.observed_cell_count+' по наблюдениям, '+z.interpolated_cell_count+' по интерполяции, '+(z.forecast_cell_count??0)+' по гипотезе формы<br><strong>Границы сеточной зоны:</strong> X '+b.x.map(fmt).join('–')+' м, Y '+b.y.map(fmt).join('–')+' м, отметки '+b.elevation.map(fmt).join('…')+' м</p>'+resourceDetails(z.resources)+'<p><strong>Измеренные интервалы:</strong> '+(z.measured_intervals||[]).map(t=>escape(t.site_id)+' '+fmt(t.from_m)+'–'+fmt(t.to_m)+' м вдоль траектории').join(' · ')+'</p><p>'+z.signals.map(x=>'<span class="zone-tag">'+escape(labels[x]||x)+'</span>').join('')+'</p><button data-zone="'+escape(z.zone_id)+'">Показать на карте</button></article>';
           }).join(''):'<p class="muted">Нет выделенных зон для выбранного компонента.</p>';
         }
         resultsFilter.addEventListener('change',drawResults);
@@ -262,8 +296,17 @@ RECONSTRUCTION_SCRIPT = r'''
         element('mineralZoneList').addEventListener('click',event=>{
           const button=event.target.closest('[data-zone]'); if(!button)return;
           const z=zones.find(z=>z.zone_id===button.dataset.zone); if(!z)return;
-          filter.value=z.mineral_id;
+          filter.value=z.mineral_id;selectedProspect=null;
+          if(evidenceFilter.value==='prospective')evidenceFilter.value='all';
           selectedVoxel=z.cells.find(c=>c[1]===2)?.[0]??z.cells[0][0];drawVolume();drawLegend();element('tab-recognized').click();
+        });
+        element('prospectiveAreaList').innerHTML=prospects.length?prospects.map(area=>{
+          const details=area.evidence.map(e=>'<li>'+escape(prospectMethods[e.method]??e.method)+' · '+escape(e.observation_id)+(e.site_id?' · '+escape(e.site_id):'')+(e.analyte?' · '+escape(e.analyte):'')+(e.measured_from_m!=null?' · '+fmt(e.measured_from_m)+'–'+fmt(e.measured_to_m)+' м по скважине':'')+(e.qc_warning?' · предупреждение контроля качества':'')+'</li>').join('');
+          return '<tr data-prospect-row="'+escape(area.prospect_id)+'"><td><strong>'+escape(area.prospect_id)+'</strong><br>'+ (area.priority==='higher'?'Больше совпавших признаков':'На проверку')+'</td><td>'+area.center_xy_m.map(fmt).join(' / ')+'</td><td>'+fmt(area.max_coincident_families)+' · '+escape(prospectFamilyText(area))+'</td><td>'+fmt(area.footprint_area_m2)+'</td><td>'+fmt(area.undrilled_surface_cell_count)+' из '+fmt(area.surface_cells.length)+'</td><td>'+escape(prospectMethodsText(area))+'<details class="prospect-observations"><summary>Источники ('+area.evidence.length+')</summary><ul>'+details+'</ul></details><button type="button" data-show-prospect="'+escape(area.prospect_id)+'">Показать на карте</button></td></tr>';
+        }).join(''):'<tr><td colspan="6">Нет участков с совпадением двух разных семейств признаков.</td></tr>';
+        element('prospectiveAreaList').addEventListener('click',event=>{
+          const b=event.target.closest('[data-show-prospect]');if(!b)return;
+          selectedProspect=b.dataset.showProspect;selectedVoxel=null;filter.value='';evidenceFilter.value='prospective';drawVolume();drawLegend();element('tab-recognized').click();
         });
         element('mineralAnomaliesSummary').textContent='Почвенных аномалий: '+model.soil_anomalies.length+' · геофизических аномалий: '+(result.geophysical_anomalies||[]).length+' · Интервалов магнитного каротажа с аномалиями: '+(result.summary?.downhole_magnetic_anomaly_count??0);
         element('mineralAnomalyList').innerHTML=model.soil_anomalies.length?model.soil_anomalies.map(t=>'<tr><td>'+escape(t.site_id)+'</td><td>'+escape(t.analyte)+'</td><td>'+t.center_xyz_m.slice(0,2).map(fmt).join(' / ')+'</td><td>'+fmt(t.peak_result)+' / '+fmt(t.threshold)+' '+escape(t.unit)+'</td></tr>').join(''):'<tr><td colspan="4">Нет почвенных аномалий</td></tr>';

@@ -6,6 +6,8 @@ from copy import deepcopy
 from test_observations import ROOT, campaign_config, small_map
 from geo_map.observations import generate_observations
 from geo_map.recognition import recognize_deposits
+from geo_map.recognition_geometry import forecast_extensions
+from geo_map.reconstruction import Grid
 from geo_map.resource_estimates import grade_mass_fraction, summarize_resources
 
 
@@ -33,9 +35,93 @@ class ReconstructionTests(unittest.TestCase):
         self.assertNotIn('SECRET-DEPOSIT', json.dumps(model))
         self.assertEqual(model, self.result())
 
-    def test_single_hole_does_not_extrapolate_minerals(self):
+    def test_single_hole_without_compatible_geology_does_not_extrapolate_minerals(self):
         self.assertTrue(all(z['sites'] == ['BH-001'] for z in self.result()['mineral_zones']))
         self.assertTrue(all(status == 2 for z in self.result()['mineral_zones'] for _, status in z['cells']))
+
+    def test_supported_single_site_forecasts_but_keeps_evidence_separate(self):
+        self.bundle['campaign'].update(width_m=200, height_m=100)
+        first, second = self.bundle['tables']['borehole_collars']
+        first.update(x_m=55, y_m=50)
+        second.update(x_m=105, y_m=50)
+        copper = next(r for r in self.catalog['minerals'] if r['id']=='copper')
+        copper['geological_model']['host_rock_ids'] = ['a']
+        for row in self.bundle['tables']['borehole_assays']:
+            row['result_qualifier'] = None
+            row['result_value'] = .6 if row['hole_id']=='BH-001' and row['from_m']<10 else 0.
+        model = self.result()
+        self.assertEqual(len(model['mineral_zones']), 1)
+        zone = model['mineral_zones'][0]
+        self.assertEqual(zone['sites'], ['BH-001'])
+        self.assertGreater(zone['forecast_cell_count'], 0)
+        self.assertEqual(zone['interpolated_cell_count'], 0)
+        self.assertEqual(zone['observed_cell_count'], 1)
+        self.assertEqual({status for _,status in zone['cells']}, {2,3})
+        self.assertEqual(zone['forecast_models'][0]['geometry'], 'stockwork')
+        self.assertEqual(model['summary']['forecast_mineral_cells'], zone['forecast_cell_count'])
+        resource = zone['resources']
+        self.assertGreater(resource['forecast_cells_volume_m3'], 0)
+        self.assertAlmostEqual(resource['volume_m3'], resource['observed_cells_volume_m3'] +
+                               resource['interpolated_cells_volume_m3'] + resource['forecast_cells_volume_m3'])
+        self.assertEqual(model['mineral_deposit_estimates'][0]['resources']['forecast_cells_volume_m3'],
+                         resource['forecast_cells_volume_m3'])
+        self.assertEqual(self.result(), model)
+
+    def test_forecast_geometry_and_constraints(self):
+        grid = Grid(200, 200, 0, -100, 20, 20, 10)
+        seed = grid.flat(10, 10, 4)
+        target = {'target_id':'T', 'from_m':40., 'to_m':80., 'threshold':.1,
+                  'supporting_signals':['host_rock','adjacent_positive_samples'], 'geology':{},
+                  'center_xyz_m':[105,105,45]}
+        anchors = [(seed, grid.center(seed), .6)]
+        rocks, support = [1]*grid.size, [1]*grid.size
+        rule = {'geological_model':{'geometry':'thin_seam','host_rock_ids':['a']}}
+        def forecast(negative=(), by_slice=None):
+            return forecast_extensions(grid,target,rule,anchors,rocks,support,{'a':1},set(negative),
+                                       by_slice or {},100)[0]
+        lens = forecast()
+        self.assertGreater(len(lens), 0)
+        self.assertEqual({grid.axes(i)[2] for i in lens}, {4})
+        self.assertTrue(all(.1 <= grade <= .6 for grade in lens.values()))
+        rule['geological_model']['geometry'] = 'vertical_pipe'
+        pipe = forecast()
+        self.assertGreater(len({grid.axes(i)[2] for i in pipe}), 1)
+        self.assertLess(max(abs(grid.axes(i)[0]-10) for i in pipe),
+                        max(abs(grid.axes(i)[0]-10) for i in lens))
+        blocked = grid.flat(11,10,4)
+        self.assertIn(blocked, pipe)
+        self.assertNotIn(blocked, forecast([blocked], {4:[grid.center(blocked)]}))
+        # An adjacent strongly negative observation also prevents further expansion.
+        self.assertNotIn(grid.flat(12,10,4), forecast([blocked], {4:[grid.center(blocked)]}))
+        rocks[blocked] = 0
+        self.assertNotIn(blocked, forecast())
+        rocks[blocked] = 1
+        support[blocked] = -1
+        self.assertNotIn(blocked, forecast())
+        support[blocked] = 1
+        # A ring of unsuited rocks leaves no connected path from the positive seed.
+        for i in grid.neighbors(seed):
+            rocks[i] = 0
+        self.assertEqual(forecast(), {})
+
+    def test_measured_steep_fault_controls_orientation(self):
+        grid = Grid(200, 200, 0, -100, 20, 20, 10)
+        seed = grid.flat(10,10,4)
+        target = {'target_id':'T', 'from_m':20., 'to_m':65., 'threshold':.1,
+                  'supporting_signals':['host_rock','observed_fault','steep_fault'],
+                  'geology':{'fault_observations':[{'strike_deg':0,'dip_deg':90,'dip_direction_deg':90}]},
+                  'center_xyz_m':[105,105,45]}
+        rule = {'geological_model':{'geometry':'steep_vein','host_rock_ids':['a']}}
+        def forecast():
+            cells, meta = forecast_extensions(grid,target,rule,[(seed,grid.center(seed),.6)],
+                [1]*grid.size,[1]*grid.size,{'a':1},set(),{},100)
+            self.assertTrue(meta['fault_oriented'])
+            return [grid.axes(i) for i in cells]
+        north = forecast()
+        self.assertGreater(max(abs(y-10) for x,y,z in north),max(abs(x-10) for x,y,z in north))
+        target['geology']['fault_observations'][0].update(strike_deg=90,dip_direction_deg=180)
+        east = forecast()
+        self.assertGreater(max(abs(x-10) for x,y,z in east),max(abs(y-10) for x,y,z in east))
 
     def test_adjacent_positive_independent_holes_form_one_zone(self):
         rows = self.bundle['tables']['borehole_assays']
