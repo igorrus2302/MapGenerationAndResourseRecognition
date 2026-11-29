@@ -319,7 +319,8 @@ def _path_targets(tables, rules, rocks, duplicate_qc, counts, source, quality_fa
 
 
 def recognize_deposits(observations: dict[str, Any], mineral_catalog: dict[str, Any], *,
-                       rock_catalog: dict[str, Any] | None = None, assessment_settings: dict | None = None) -> dict[str, Any]:
+                       rock_catalog: dict[str, Any] | None = None, assessment_settings: dict | None = None,
+                       resource_settings: dict | None = None) -> dict[str, Any]:
     """Find measured intervals and surface anomalies from a public campaign bundle."""
     if observations.get("data_kind") != "exploration_observations":
         raise ValueError("Для поиска нужен сводный пакет экспедиции observations.json")
@@ -390,9 +391,9 @@ def recognize_deposits(observations: dict[str, Any], mineral_catalog: dict[str, 
     targets.sort(key=target_order)
     for index, target in enumerate(targets, 1):
         target["target_id"] = f"TARGET-{index:04d}"
-    reconstructed = reconstruct_map(observations, targets, mineral_catalog, rock_catalog=rock_catalog, assessment_settings=settings)
+    reconstructed = reconstruct_map(observations, targets, mineral_catalog, rock_catalog=rock_catalog, assessment_settings=settings, resource_settings=resource_settings)
     prospects = find_prospects(observations, reconstructed, targets, mineral_catalog, geophysics, gamma_log, magnetic_log, settings=settings)
-    reconstructed['schema_version'] = '1.5'
+    reconstructed['schema_version'] = '1.6'
     reconstructed['parameters']['evidence_assessment'] = settings
     reconstructed['prospective_areas'] = prospects
     reconstructed['parameters']['prospectivity'] = {'minimum_independent_families': MIN_FAMILIES,
@@ -400,7 +401,7 @@ def recognize_deposits(observations: dict[str, Any], mineral_catalog: dict[str, 
     reconstructed['summary']['prospective_area_count'] = len(prospects)
     reconstructed['summary']['prospective_surface_cell_count'] = sum(len(a['surface_cells']) for a in prospects)
     return {
-        "data_kind": "exploration_recognition", "schema_version": "1.7", "campaign": campaign,
+        "data_kind": "exploration_recognition", "schema_version": "1.8", "campaign": campaign,
         "assessment_settings": settings,
         "reconstructed_map": reconstructed,
         "vertical_reference": "depth_positive_down_from_surface", "targets": targets,

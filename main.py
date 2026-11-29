@@ -198,6 +198,7 @@ def run_expedition(data: dict, output: Path, observation_config: dict, observati
     print(f"Минерализованных ячеек: {statistics['mineralized_cell_count']}")
     print(f"Данные: {map_path}")
     print(f"Скважин в экспедиции: {observations['summary']['hole_count']}")
+    print(f"Устьев перенесено из-за рельефа: {observations['summary'].get('terrain_adjusted_hole_count',0)}")
     print(f"Отобрано проб: {observations['summary']['sample_count']}")
     print(f"Почвенных проб: {observations['summary']['surface_sample_count']}")
     print(f"Наблюдений обнажений: {observations['summary']['outcrop_count']}")

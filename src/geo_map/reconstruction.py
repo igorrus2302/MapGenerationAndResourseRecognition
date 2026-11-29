@@ -15,7 +15,8 @@ from .boreholes import point as borehole_point
 from .evidence_assessment import zone_assessment, load_settings, sample_quality, duplicate_quality
 from .geophysical_observations import geophysical_rows
 from .recognition_geometry import forecast_extensions
-from .resource_estimates import CoreDensities, estimate_zone_resources, reference_densities, summarize_resources
+from .resource_estimates import (CoreDensities, estimate_zone_resources, reference_densities, summarize_resources,
+    load_resource_settings, reference_density_ranges, estimate_local_density, reference_density_estimate, estimate_partial_zone_resources)
 
 
 @dataclass(frozen=True)
@@ -141,9 +142,11 @@ def _summarize_deposit_estimates(zones: list[dict[str, Any]]) -> list[dict[str, 
 
 def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
                     mineral_catalog: dict[str, Any], *,
-                    rock_catalog: dict[str, Any] | None = None, assessment_settings: dict | None = None) -> dict[str, Any]:
+                    rock_catalog: dict[str, Any] | None = None, assessment_settings: dict | None = None,
+                    resource_settings: dict | None = None) -> dict[str, Any]:
     """Build a spatial result without reading the generator configuration or true map."""
     settings = load_settings(assessment_settings)
+    resource_settings = load_resource_settings(resource_settings)
     campaign, tables = observations['campaign'], observations['tables']
     width, height = campaign['width_m'], campaign['height_m']
     holes = {r['hole_id']: r for r in tables.get('borehole_collars', [])}
@@ -259,9 +262,9 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
 
     # Density information comes only from the observation bundle and public rock catalog.
     core_densities = CoreDensities(tables.get('downhole_properties', []))
-    density_catalog = reference_densities(
-        observations.get('rock_catalog', []) + (rock_catalog or {}).get('rocks', [])
-    )
+    public_rocks = observations.get('rock_catalog', []) + (rock_catalog or {}).get('rocks', [])
+    density_catalog = reference_densities(public_rocks)
+    density_ranges = reference_density_ranges(public_rocks)
     reference_density_by_cell = {
         index: density_catalog[rock_list[code - 1]['id']]
         for index, code in enumerate(lithology)
@@ -277,6 +280,37 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
     failed = {key for key,flag in duplicate_qc.items() if flag=='fail'}
     zones = []
     mineral_radius = 2.5*max(dx,dy)
+    # Actual core measurements are projected into the same common elevation grid.
+    # For inferred blocks, use nearby same-rock data rather than the zone mean.
+    density_points = defaultdict(list)
+    def density_sample(row, length):
+        error=row.get('density_error_g_cm3')
+        sigma=error if isinstance(error,(int,float)) and math.isfinite(error) and error>=0 else 0.
+        quality=settings['quality_factors'].get(row.get('qc_flag'),settings['quality_factors']['not_checked'])
+        return row['density_g_cm3'],sigma,length*quality
+    for hole_id, rows in core_densities.by_hole.items():
+        hole=holes.get(hole_id)
+        if hole is None:continue
+        for row in rows:
+            for index,position,length in pieces('borehole',hole,row['from_m'],row['to_m']):
+                if lithology[index] and length>0:
+                    sample=density_sample(row,length)
+                    if sample[2]>0:density_points[index//plane,lithology[index]].append((position,hole_id,sample))
+    density_cache={}
+    def inferred_density(index):
+        if index in density_cache:return density_cache[index]
+        xyz=grid.center(index);code=lithology[index];nearest={}
+        for position,hole_id,sample in density_points.get((index//plane,code),[]):
+            distance=math.dist(xyz,position)
+            if distance<=min(geology_radius,mineral_radius) and (hole_id not in nearest or distance<nearest[hole_id][0]):
+                nearest[hole_id]=(distance,sample)
+        samples=[(v,sigma,weight/max(distance,min(dx,dy,dz)/2)**2)
+                 for distance,(v,sigma,weight) in sorted(nearest.values(),key=lambda item:item[0])[:6]]
+        density=estimate_local_density(samples,'interpolated_core',resource_settings)
+        if density is None and code:
+            density=reference_density_estimate(density_ranges.get(rock_list[code-1]['id']))
+        density_cache[index]=density
+        return density
     corridor = math.hypot(dx,dy) / 2
     for mineral_id, mineral_targets in sorted(positive_targets.items()):
         rule = mineral_rules[mineral_id]
@@ -289,7 +323,9 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
         anchors_by_target = defaultdict(list)
         negative_cells = set()
         negative_entries = []
-        direct_grade_totals = defaultdict(lambda: [0.0, 0.0])
+        direct_grade_totals = defaultdict(lambda: [0.0, 0.0, 0.0])
+        sample_lengths = defaultdict(lambda: [0.,0.,0.,0.])
+        positive_density_samples=defaultdict(list)
         direct_density_totals = defaultdict(lambda: [0.0, 0.0])
         for source, sites, site_key, _, assay_table in paths:
             for row in tables.get(assay_table, []):
@@ -309,17 +345,26 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
                     core_densities.overlap(row[site_key], row['from_m'], row['to_m'])
                     if target and source == 'borehole' else (0.0, 0.0)
                 )
+                if target and source=='borehole':
+                    for lo,hi,measurement in core_densities.intersections(row[site_key],row['from_m'],row['to_m']):
+                        for index,_,length in pieces('borehole',site,lo,hi):
+                            if length>0:positive_density_samples[index].append(density_sample(measurement,length))
                 for index, position, length in pieces(source, site, row['from_m'], row['to_m'], depth):
                     if length <= 0:
                         continue
                     entry = (position, (source,row[site_key]), grade, target['target_id'] if target else None, quality)
                     points_by_slice[index//plane].append(entry)
+                    sample_lengths[index][0]+=length
+                    sample_lengths[index][1]+=length*quality
                     if target:
+                        sample_lengths[index][2]+=length
+                        sample_lengths[index][3]+=length*quality
                         anchors_by_target[target['target_id']].append((index, position, grade))
                         positive_cells[index].add(target['target_id'])
                         positives_by_slice[index//plane].append(entry)
                         direct_grade_totals[index][0] += grade * length
                         direct_grade_totals[index][1] += length
+                        direct_grade_totals[index][2] += grade**2*length
                         # Allocate the composite's measured density evidence in proportion
                         # to the part of the actual sample intersecting this model block.
                         portion = length / (row['to_m'] - row['from_m'])
@@ -331,8 +376,18 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
         predicted = {index: (2, set(ids)) for index, ids in positive_cells.items()}
         grades_by_cell = {
             index: total / length
-            for index, (total, length) in direct_grade_totals.items()
+            for index, (total, length, _) in direct_grade_totals.items()
         }
+        grade_spread_by_cell={index:math.sqrt(max(0.,square/length-grades_by_cell[index]**2))
+            for index,(_,length,square) in direct_grade_totals.items()}
+        fill_evidence={};fill_details={}
+        for index in positive_cells:
+            length,weighted,positive,positive_weighted=sample_lengths[index]
+            ratio=positive_weighted/weighted if weighted>0 else 0.
+            quality=weighted/length if length>0 else 0.
+            fill_evidence[index]=ratio*(.8+.2*quality)
+            fill_details[index]={'valid_path_length_m':length,'positive_path_length_m':positive,
+                                 'weighted_positive_fraction':ratio,'mean_sample_quality':quality}
         for layer, positives in positives_by_slice.items():
             if len({p[1] for p in positives}) < 2:
                 continue  # Interpolation requires at least two independent sites.
@@ -360,6 +415,11 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
                 if grade >= threshold:
                     predicted[index] = (1,{p[2] for p in yes})
                     grades_by_cell[index] = grade
+                    grade_spread_by_cell[index]=math.sqrt(sum(w*(entry[1]-grade)**2 for w,entry in zip(weights,nearest.values()))/sum(weights))
+                    positive_signal=sum(w*fill_evidence.get(grid.index(*entry[3]),0.) for w,entry in zip(weights,nearest.values()) if entry[2])/sum(weights)
+                    near=min(entry[0] for entry in yes)
+                    fill_evidence[index]=positive_signal*(.65+.35*max(0.,1-near/mineral_radius))
+                    fill_details[index]={'weighted_positive_support':positive_signal,'nearest_positive_distance_m':near}
         target_lookup = {t['target_id']: t for t in mineral_targets}
         # Distinguish bounded shape hypotheses (3) from multi-site interpolation (1)
         # and actual positive intersections (2). Mixed coarse blocks retain direct evidence.
@@ -377,12 +437,21 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
             if details and candidates:
                 forecast_details[tid] = details
             for index, grade in candidates.items():
+                xyz=grid.center(index)
+                anchor=min(anchors_by_target[tid],key=lambda a:math.dist(xyz,a[1]))
+                distance=math.dist(xyz,anchor[1]);floor=resource_settings['forecast_minimum_distance_factor']
+                decay=floor+(1-floor)*max(0.,1-distance/(4*max(dx,dy,dz)))
+                signal=fill_evidence[anchor[0]]*decay
                 if index not in predicted:
                     predicted[index] = (3, {tid})
                     grades_by_cell[index] = grade
+                    fill_evidence[index]=signal
+                    fill_details[index]={'anchor_cell':anchor[0],'nearest_positive_distance_m':distance,'distance_factor':decay}
                 elif predicted[index][0] == 3:
                     predicted[index][1].add(tid)
-                    grades_by_cell[index] = max(grades_by_cell[index], grade)
+                    if grade>grades_by_cell[index] or (grade==grades_by_cell[index] and signal>fill_evidence[index]):
+                        grades_by_cell[index]=grade;fill_evidence[index]=signal
+                        fill_details[index]={'anchor_cell':anchor[0],'nearest_positive_distance_m':distance,'distance_factor':decay}
         # Connected regions, with the same measured interval joining diagonal cells.
         by_target = defaultdict(set)
         for index,(status,ids) in predicted.items():
@@ -411,7 +480,7 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
             forecast = len(component)-observed-interpolated
             mixed = sum(i in positive_cells and i in negative_cells for i in component)
             assessment = zone_assessment(evidence, observed, interpolated, forecast, mixed, settings)
-            resources = estimate_zone_resources(
+            full_block_reference = estimate_zone_resources(
                 cells=component,
                 observed_count=observed,
                 forecast_count=forecast,
@@ -421,6 +490,24 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
                 reference_density_by_cell=reference_density_by_cell,
                 grade_unit=rule['grade']['unit'],
             )
+            local_density={};underground_fractions={}
+            for index in component:
+                density=estimate_local_density(positive_density_samples.get(index,[]),'measured_core',resource_settings)
+                local_density[index]=density if density is not None else inferred_density(index)
+                # Estimate underground fraction without discarding a measured intersection
+                # when the interpolated surface is itself inconsistent with the sample.
+                elevation=surface_values[index%plane];z0=grid.axes(index)[2]*dz
+                rock_fraction=max(0.,min(1.,(z0+dz-max(z0,top-elevation))/dz)) if elevation is not None else 1.
+                if rock_fraction==0 and predicted[index][0]==2:
+                    fill_details[index]['surface_conflict']=True;rock_fraction=1.
+                fill_details[index]['estimated_underground_fraction']=rock_fraction
+                underground_fractions[index]=rock_fraction
+            resources=estimate_partial_zone_resources(cells=component,cell_volume_m3=cell_volume,
+                status_by_cell={i:predicted[i][0] for i in component},grades_by_cell=grades_by_cell,
+                grade_spread_by_cell=grade_spread_by_cell,fill_evidence_by_cell=fill_evidence,density_by_cell=local_density,underground_fraction_by_cell=underground_fractions,
+                grade_unit=rule['grade']['unit'],full_block_reference=full_block_reference,settings=resource_settings)
+            for block in resources['block_estimates']:
+                block['fill_basis']=fill_details[block['cell_index']]
             zones.append({'zone_id': f'ZONE-{len(zones)+1:04d}', 'mineral_id': mineral_id,
                           'name': rule['name'], 'analyte': rule['mineral'], 'color': rule['color'],
                           'unit': rule['grade']['unit'], 'threshold': threshold,
@@ -455,7 +542,7 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
             'surface_elevation_m': surface_values, 'geophysical_fields': fields,
             'mineral_zones': zones, 'mineral_deposit_estimates': deposit_estimates,
             'soil_anomalies': [t for t in targets if t['kind']=='soil_anomaly'],
-            'parameters': {'geology_radius_m': geology_radius,'mineral_radius_m': mineral_radius,
+            'parameters': {'resource_assessment':resource_settings, 'geology_radius_m': geology_radius,'mineral_radius_m': mineral_radius,
                            'minimum_interpolation_sites': 2, 'mineral_corridor_m': corridor, 'rock_codes': '0=unknown; 1-based index into rock_catalog',
                            'support_codes': '-1=above_surface; 0=unknown; 1=interpolated; 2=intersects_observation',
                            'mineral_support_codes': '0=unclassified; 1=multi_site_interpolation; 2=positive_intersection; 3=shape_hypothesis',

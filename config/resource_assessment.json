@@ -1,0 +1,35 @@
+{
+  "version": "1.0",
+  "fill_factors": {
+    "observed": [
+      0.5,
+      0.95,
+      1.0
+    ],
+    "interpolated": [
+      0.3,
+      0.9,
+      1.0
+    ],
+    "forecast": [
+      0.12,
+      0.75,
+      1.0
+    ]
+  },
+  "grade_relative_uncertainty": {
+    "observed": 0.1,
+    "interpolated": 0.2,
+    "forecast": 0.35
+  },
+  "density_relative_uncertainty": {
+    "measured_core": 0.02,
+    "interpolated_core": 0.08
+  },
+  "forecast_minimum_distance_factor": 0.6,
+  "upper_unobserved_fraction": {
+    "observed": 0.25,
+    "interpolated": 0.4,
+    "forecast": 0.6
+  }
+}

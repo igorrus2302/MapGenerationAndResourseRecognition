@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 
+from .boreholes import collar_bounds, TerrainTrajectoryError
 from .geophysics import CHANNELS
 from .recognition_geophysics import detect_geophysical_anomalies
 from .recognition_spatial import add_indexed_point, index_points, nearest_point, survey_radius
@@ -77,3 +78,62 @@ def target_boreholes(holes, bounds, dimensions, channels, random_fraction):
         hole = holes[index]
         hole.update(x_m=x, y_m=y, target={"observation_id": center["observation_id"], "method": center["method"]})
         add_indexed_point(occupied, {**hole, "observation_id": hole["hole_id"]}, separation)
+
+
+
+def _repair_candidates(hole, surface):
+    """Enumerate nearby feasible collar positions using only the surface grid.
+
+    Existing orientations and lengths remain fixed. Candidate order is deterministic
+    and favors the original column and surrounding columns, not geophysical data.
+    """
+    dims=surface.dimensions;step=dims['cell_size_m'];origin=(hole['x_m'],hole['y_m'])
+    (xmin,xmax),(ymin,ymax)=collar_bounds(dims,hole['depth_m'],hole)
+    x0,y0=math.floor(origin[0]/step),math.floor(origin[1]/step)
+    columns=[]
+    for ix,iy in surface.elevations:
+        lo_x,hi_x=max(xmin,ix*step),min(xmax,(ix+1)*step)
+        lo_y,hi_y=max(ymin,iy*step),min(ymax,(iy+1)*step)
+        if hi_x<=lo_x or hi_y<=lo_y:continue
+        # Keep candidates within the interior of their column and map bounds.
+        distance=math.hypot(max(lo_x-origin[0],0.,origin[0]-hi_x),max(lo_y-origin[1],0.,origin[1]-hi_y))
+        columns.append((0 if (ix,iy)==(x0,y0) else 1,distance,ix,iy,lo_x,hi_x,lo_y,hi_y))
+    def axis_positions(lo,hi,original):
+        margin=min((hi-lo)/4,max(1e-7,step*1e-6))
+        return {max(lo+margin,min(hi-margin,original)),lo+margin,(lo+hi)/2,hi-margin}
+    for _,_,_,_,lo_x,hi_x,lo_y,hi_y in sorted(columns):
+        candidates={(x,y) for x in axis_positions(lo_x,hi_x,origin[0]) for y in axis_positions(lo_y,hi_y,origin[1])}
+        yield from sorted(candidates,key=lambda xy:(math.dist(xy,origin),xy))
+
+
+def validate_or_repair_holes(holes, surface, *, manual=False):
+    """Repair only geometrically invalid automatic plans before collecting data."""
+    adjustments=[]
+    occupied={(round(h['x_m'],6),round(h['y_m'],6)) for h in holes}
+    for hole in holes:
+        try:
+            surface.validate(hole)
+            continue
+        except TerrainTrajectoryError as error:
+            if manual:
+                # A manually specified trajectory must not be silently altered.
+                raise
+            reason=str(error)
+        old=(hole['x_m'],hole['y_m'])
+        for x,y in _repair_candidates(hole,surface):
+            if (round(x,6),round(y,6)) in occupied:continue
+            candidate={**hole,'x_m':x,'y_m':y}
+            try:surface.validate(candidate)
+            except TerrainTrajectoryError:continue
+            occupied.discard((round(old[0],6),round(old[1],6)))
+            occupied.add((round(x,6),round(y,6)))
+            # A shifted automatic collar is no longer the original target placement.
+            targeted=hole.pop('target',None) is not None
+            hole.update(x_m=x,y_m=y)
+            adjustments.append({'hole_id':hole['hole_id'],'original_x_m':old[0],'original_y_m':old[1],
+                'adjusted_x_m':x,'adjusted_y_m':y,'shift_m':math.dist(old,(x,y)),'reason':reason,
+                'originally_targeted':targeted})
+            break
+        else:
+            raise TerrainTrajectoryError(f"{hole['hole_id']}: не найдено допустимое устье при заданной длине и наклоне")
+    return adjustments

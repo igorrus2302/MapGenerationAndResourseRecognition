@@ -131,8 +131,13 @@ def evaluate_map(truth, reconstructed, mineral_catalog):
             if index in predicted[mid]:raise ValueError(f'Повтор ячейки одного минерала: {mid}, {index}')
             predicted[mid][index]=status;predicted_counts[mid][status]+=1;zone_cells.add(index);known_projection.add(index%plane)
         resources=zone.get('resources',{})
-        if resources.get('volume_m3') is not None and not _close(resources['volume_m3'],len(zone_cells)*block_volume):
-            raise ValueError(f'Объём ресурсов не совпадает с ячейками зоны {zone.get("zone_id")}')
+        geometry_volume=resources.get('block_volume_m3',resources.get('volume_m3'))
+        if geometry_volume is not None and not _close(geometry_volume,len(zone_cells)*block_volume):
+            raise ValueError(f'Геометрический объём не совпадает с ячейками зоны {zone.get("zone_id")}')
+        if resources.get('block_volume_m3') is not None:
+            volume=_number(resources['volume_m3'],'volume_m3')
+            if volume<0 or (volume>geometry_volume and not _close(volume,geometry_volume)):
+                raise ValueError('Оценочный заполненный объём вне границ блочной модели')
         predicted_resources[mid].append(resources)
     prospective=set()
     for area in reconstructed.get('prospective_areas',[]):
@@ -142,6 +147,7 @@ def evaluate_map(truth, reconstructed, mineral_catalog):
     if prospective & known_projection:raise ValueError('Проекция перспективного участка пересекает известную рудную зону')
     truth_vol=defaultdict(float);truth_inside=defaultdict(float);intersections=defaultdict(lambda:defaultdict(float))
     ore_mass=defaultdict(float);component_mass=defaultdict(float);mass_unknown=set();component_unknown=set()
+    matched_ore=defaultdict(float);matched_component=defaultdict(float);matched_mass_unknown=set();matched_component_unknown=set()
     truth_projected=known_overlap=prospect_overlap=0.
     seen=set()
     for cell in truth['cells']:
@@ -185,7 +191,15 @@ def evaluate_map(truth, reconstructed, mineral_catalog):
                 for z,length in z_over:
                     for col,area in columns:
                         status=cells.get(z*plane+col)
-                        if status:intersections[mid][status]+=length*area
+                        if status:
+                            intersection=length*area;intersections[mid][status]+=intersection
+                            if density is None:
+                                matched_mass_unknown.add(mid);matched_component_unknown.add(mid)
+                            else:
+                                mass=intersection*density;matched_ore[mid]+=mass
+                                fraction=grade_mass_fraction(grade,units[mid])
+                                if fraction is None:matched_component_unknown.add(mid)
+                                else:matched_component[mid]+=mass*fraction
     if len(seen)!=tx*ty:raise ValueError('Истинная карта содержит пропущенные горизонтальные ячейки')
     minerals=[]
     for mid in sorted(set(truth_vol)|set(predicted)):
@@ -196,25 +210,42 @@ def evaluate_map(truth, reconstructed, mineral_catalog):
             v=sum(volume_by_status[s] for s in statuses);over=sum(intersections[mid][s] for s in statuses)
             row=overlap_metrics(truth_volume,v,over);row['recall_within_grid']=min(over,within)/within if within else None
             stage_metrics[stage]=row
-        def predicted_mass(key):
-            entries=predicted_resources[mid]
+        def predicted_quantity(key, entries=None):
+            entries=predicted_resources[mid] if entries is None else entries
             if not entries:return 0.
             values=[r.get(key) for r in entries]
             if any(v is None for v in values):return None
             checked=[_number(v,key) for v in values]
             if any(v<0 for v in checked):raise ValueError(f'Отрицательная масса для {mid}')
             return sum(checked)
-        resources={
-            'volume_m3':resource_error(truth_volume,full_pred),
-            'ore_mass_t':resource_error(None if mid in mass_unknown else ore_mass[mid],predicted_mass('ore_mass_t')),
-            'component_mass_t':resource_error(None if mid in component_unknown else component_mass[mid],predicted_mass('component_mass_t')),
-        }
+        true_resources={'volume_m3':truth_volume,'ore_mass_t':None if mid in mass_unknown else ore_mass[mid],
+                        'component_mass_t':None if mid in component_unknown else component_mass[mid]}
+        entries=predicted_resources[mid]
+        filled_volume=predicted_quantity('volume_m3') if entries and all(r.get('volume_m3') is not None for r in entries) else full_pred
+        resources={'volume_m3':resource_error(truth_volume,filled_volume),
+            **{key:resource_error(true_resources[key],predicted_quantity(key)) for key in ('ore_mass_t','component_mass_t')}}
+        scenario_results={};baseline={};baseline_detected={}
+        true_detected={'volume_m3':stage_metrics['all']['tp_m3'],
+                       'ore_mass_t':None if mid in matched_mass_unknown else matched_ore[mid],
+                       'component_mass_t':None if mid in matched_component_unknown else matched_component[mid]}
+        detected={key:resource_error(value,resources[key]['predicted']) for key,value in true_detected.items()}
+        partial=bool(reconstructed.get('parameters',{}).get('resource_assessment')) or any('scenarios' in r for r in entries)
+        if partial and all('scenarios' in r for r in entries):
+            for key,truth_value in true_resources.items():
+                estimates={name:predicted_quantity(key,[r['scenarios'][name] for r in entries]) for name in ('lower','base','upper')}
+                low,high=estimates['lower'],estimates['upper']
+                scenario_results[key]={'truth':truth_value,**estimates,
+                    'truth_in_range':None if truth_value is None or low is None or high is None else low-1e-8<=truth_value<=high+1e-8}
+            references=[r['full_block_reference'] for r in entries]
+            baseline={key:resource_error(value,predicted_quantity(key,references)) for key,value in true_resources.items()}
+            baseline_detected={key:resource_error(value,predicted_quantity(key,references)) for key,value in true_detected.items()}
         minerals.append({'mineral_id':mid,'name':labels[mid],'grade_unit':units[mid],
             'truth_within_grid_m3':within,'truth_outside_grid_m3':max(0.,truth_volume-within),
             'stages':stage_metrics,'individual_status':{str(s):{
                 'predicted_m3':volume_by_status[s],'tp_m3':intersections[mid][s],
                 'precision':min(intersections[mid][s],volume_by_status[s])/volume_by_status[s] if volume_by_status[s] else None} for s in (2,1,3)},
-            'resource_errors':resources})
+            'resource_errors':resources, 'resource_scenarios':scenario_results, 'full_block_reference_errors':baseline,
+            'detected_resource_errors':detected, 'full_block_detected_resource_errors':baseline_detected})
     aggregate={}
     for stage in STAGES:
         aggregate[stage]=overlap_metrics(sum(m['stages'][stage]['truth_m3'] for m in minerals),
@@ -224,7 +255,7 @@ def evaluate_map(truth, reconstructed, mineral_catalog):
     true_types={m['mineral_id'] for m in minerals if m['stages']['all']['truth_m3']>0}
     predicted_types={m['mineral_id'] for m in minerals if m['stages']['all']['predicted_m3']>0}
     projected_remaining=max(0.,truth_projected-known_overlap)
-    return {'schema_version':'1.0','data_kind':'recognition_quality_evaluation','map_seed':truth.get('seed'),
+    return {'schema_version':'1.1','data_kind':'recognition_quality_evaluation','map_seed':truth.get('seed'),
             'campaign':reconstructed.get('campaign',{}),
             'dimensions':{'truth':td,'reconstructed':rd},
             'methodology':{'spatial_metrics':'exact_intersection_of_interval_prisms_and_reconstructed_voxels',
@@ -232,7 +263,7 @@ def evaluate_map(truth, reconstructed, mineral_catalog):
                 'micro_aggregation':'mineral_specific_volumes_summed_can_overlap_across_minerals',
                 'truth_mass':'interval_volume_times_actual_rock_density_same_mineral_grade_summed',
                 'prospective':'area_overlap_only_remaining_truth_projection_excluding_known_columns',
-                'undefined_ratios':'null'},
+                'undefined_ratios':'null', 'resource_volume':'base_filled_volume_when_available_else_full_blocks', 'spatial_volume':'full_geometric_blocks'},
             'mineral_type_detection':{'truth_count':len(true_types),'predicted_count':len(predicted_types),
                 'matching_count':len(true_types&predicted_types),
                 'missed_types':sorted(true_types-predicted_types),'false_positive_types':sorted(predicted_types-true_types)},
@@ -259,5 +290,15 @@ def summarize_runs(runs):
         pooled=overlap_metrics(sum(r['truth_m3'] for r in rows),sum(r['predicted_m3'] for r in rows),sum(r['tp_m3'] for r in rows))
         stages[stage]={'pooled':pooled,'across_maps':{k:_distribution([r[k] for r in rows]) for k in METRICS}}
     errors={key:_distribution([m['resource_errors'][key]['absolute_relative_error_pct'] for r in runs for m in r['minerals']]) for key in RESOURCE_KEYS}
+    baseline_errors={key:_distribution([m.get('full_block_reference_errors',{}).get(key,{}).get('absolute_relative_error_pct') for r in runs for m in r['minerals']]) for key in RESOURCE_KEYS}
+    detected_errors={key:_distribution([m.get('detected_resource_errors',{}).get(key,{}).get('absolute_relative_error_pct') for r in runs for m in r['minerals']]) for key in RESOURCE_KEYS}
+    baseline_detected_errors={key:_distribution([m.get('full_block_detected_resource_errors',{}).get(key,{}).get('absolute_relative_error_pct') for r in runs for m in r['minerals']]) for key in RESOURCE_KEYS}
+    range_coverage={}
+    for key in RESOURCE_KEYS:
+        values=[m.get('resource_scenarios',{}).get(key,{}).get('truth_in_range') for r in runs for m in r['minerals']]
+        defined=[v for v in values if v is not None]
+        range_coverage[key]={'count':len(defined),'in_range_count':sum(defined),'fraction':sum(defined)/len(defined) if defined else None}
     return {'run_count':len(runs),'stages':stages,'absolute_relative_resource_error_pct':errors,
+            'full_block_absolute_relative_resource_error_pct':baseline_errors,'resource_scenario_coverage':range_coverage,
+            'detected_resource_error_pct':detected_errors,'full_block_detected_resource_error_pct':baseline_detected_errors,
             'prospective_projection_across_maps':{k:_distribution([r['prospective_areas']['metrics'][k] for r in runs]) for k in METRICS}}

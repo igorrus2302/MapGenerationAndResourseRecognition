@@ -180,13 +180,17 @@ class ReconstructionTests(unittest.TestCase):
         dims = model['dimensions']
         cell_volume = dims['cell_size_x_m'] * dims['cell_size_y_m'] * dims['depth_step_m']
         expected_volume = len(zone['cells']) * cell_volume
-        self.assertAlmostEqual(estimate['volume_m3'], expected_volume)
-        self.assertAlmostEqual(estimate['observed_cells_volume_m3'] + estimate['interpolated_cells_volume_m3'], expected_volume)
+        self.assertAlmostEqual(estimate['block_volume_m3'], expected_volume)
+        self.assertAlmostEqual(estimate['full_block_reference']['volume_m3'], expected_volume)
+        self.assertLess(estimate['volume_m3'],expected_volume)
+        self.assertAlmostEqual(estimate['observed_cells_volume_m3'] + estimate['interpolated_cells_volume_m3'], estimate['volume_m3'])
         self.assertAlmostEqual(estimate['density_t_m3'], 2.5)
-        self.assertAlmostEqual(estimate['ore_mass_t'], expected_volume * 2.5)
+        self.assertAlmostEqual(estimate['ore_mass_t'], estimate['volume_m3'] * 2.5)
         self.assertAlmostEqual(estimate['average_grade'], 0.6)
-        self.assertAlmostEqual(estimate['component_mass_t'], expected_volume * 2.5 * 0.006)
-        self.assertEqual(estimate['density_source'], 'measured_core')
+        self.assertAlmostEqual(estimate['component_mass_t'], estimate['volume_m3'] * 2.5 * 0.006)
+        self.assertEqual(estimate['density_source'], 'mixed_local')
+        self.assertIn('measured_core',estimate['density_source_counts'])
+        self.assertIn('interpolated_core',estimate['density_source_counts'])
         totals = model['mineral_deposit_estimates'][0]['resources']
         self.assertAlmostEqual(totals['component_mass_t'], estimate['component_mass_t'])
         self.assertEqual(totals['zones_without_density'], 0)

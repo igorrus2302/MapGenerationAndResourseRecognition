@@ -551,6 +551,14 @@ if (!observations) {
         }
         const depositRows = get('mineralDepositEstimates').innerHTML;
         assert.equal((depositRows.match(/data-mineral-estimate=/g) || []).length, model.summary.mineral_types);
+        if((model.mineral_deposit_estimates||[]).some(e=>e.resources?.scenarios)){
+          assert.equal(get('resourceScenarioPanel').classList.contains('hidden'),false);
+          assert.match(get('mineralResourceScenarios').innerHTML,/data-resource-scenario="lower"/);
+          assert.match(get('mineralResourceScenarios').innerHTML,/data-resource-scenario="base"/);
+          assert.match(get('mineralResourceScenarios').innerHTML,/data-resource-scenario="upper"/);
+          assert.match(get('mineralZoneList').innerHTML,/Полный объём блоков/);
+          assert.match(get('reconstructionSvg').innerHTML,/заполнение/);
+        }
         for (const estimate of model.mineral_deposit_estimates || []) {
           const expectedCount = model.mineral_zones.filter(z => z.mineral_id === estimate.mineral_id).length;
           assert.equal(estimate.estimated_deposit_count, expectedCount);

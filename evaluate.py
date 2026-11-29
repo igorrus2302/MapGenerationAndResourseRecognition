@@ -37,7 +37,8 @@ def evaluate_saved(run_dir, catalog):
     result['source']={'kind':'saved_expedition','run_directory':str(run_dir.resolve()),
         'map_sha256':digest(truth_path),'reconstructed_map_sha256':digest(model_path),
         'manifest_seed_checked':'map_seed' in manifest,'recognition_result_checked':recognition_path.is_file(),
-        'assessment_settings':model.get('parameters',{}).get('evidence_assessment')}
+        'assessment_settings':model.get('parameters',{}).get('evidence_assessment'),
+        'resource_settings':model.get('parameters',{}).get('resource_assessment')}
     return result
 
 
@@ -45,10 +46,12 @@ def run_series(args,catalog):
     from geo_map import generate_map,generate_observations,load_config,load_observation_config
     from geo_map.evidence_assessment import load_settings
     from geo_map.recognition import recognize_deposits
+    from geo_map.resource_estimates import load_resource_settings
     config=load_config(args.config,args.rocks,args.minerals)
     rocks=read_json(args.rocks);observations_config=load_observation_config(args.observations_config)
     assessment=load_settings(read_json(args.assessment_config))
-    paths={k:getattr(args,k) for k in ('config','rocks','minerals','observations_config','assessment_config')}
+    resource_settings=load_resource_settings(read_json(args.resource_config))
+    paths={k:getattr(args,k) for k in ('config','rocks','minerals','observations_config','assessment_config','resource_config')}
     fingerprints={k:digest(p) for k,p in paths.items()}
     results=[];failures=[]
     for i in range(args.runs):
@@ -60,7 +63,7 @@ def run_series(args,catalog):
             observations=generate_observations(truth,observations_config,seed=observation_seed,mineral_catalog=catalog)
             # Recognition receives only the observation package and public catalogues.
             stage='recognition'
-            recognized=recognize_deposits(observations,catalog,rock_catalog=rocks,assessment_settings=assessment)
+            recognized=recognize_deposits(observations,catalog,rock_catalog=rocks,assessment_settings=assessment,resource_settings=resource_settings)
             stage='evaluation'
             result=evaluate_map(truth,recognized['reconstructed_map'],catalog)
         except ValueError as error:
@@ -69,7 +72,7 @@ def run_series(args,catalog):
             print(f'Эксперимент {i+1}/{args.runs}: seed {map_seed}; ошибка {stage}: {error}',flush=True)
             continue
         result['observation_seed']=observation_seed
-        result['source']={'kind':'generated_experiment','config_sha256':fingerprints,'assessment_settings':assessment}
+        result['source']={'kind':'generated_experiment','config_sha256':fingerprints,'assessment_settings':assessment,'resource_settings':resource_settings}
         result['elapsed_s']=round(monotonic()-start,3)
         results.append(result)
         row=result['stages']['all'];print(f"Эксперимент {i+1}/{args.runs}: seed {map_seed}; F1 = {row['f1'] if row['f1'] is not None else 'н/д'}; {result['elapsed_s']} с",flush=True)
@@ -87,6 +90,7 @@ def main():
     parser.add_argument('--minerals',type=Path,default=PROJECT_ROOT/'config/minerals.json')
     parser.add_argument('--observations-config',type=Path,default=PROJECT_ROOT/'config/observations.json')
     parser.add_argument('--assessment-config',type=Path,default=PROJECT_ROOT/'config/recognition_assessment.json')
+    parser.add_argument('--resource-config',type=Path,default=PROJECT_ROOT/'config/resource_assessment.json')
     parser.add_argument('--output',type=Path,help='Выходной каталог отчёта (по умолчанию output/evaluation/current или series)')
     args=parser.parse_args()
     if args.runs is not None and not 1<=args.runs<=100:parser.error('--runs должен лежать в диапазоне 1–100')

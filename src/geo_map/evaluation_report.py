@@ -52,11 +52,17 @@ def render_report(runs, summary, failures=()):
             [STAGE_LABELS[stage],key,_pct(stats['mean']),_pct(stats['std']),stats['count']]
             for stage in STAGES for key,stats in summary['stages'][stage]['across_maps'].items()])
     lines+=['## 2. Ошибки оценки объёма и массы','',
-             'Истинный объём — объединение минерализованных интервалов одного вида. Истинная масса вычисляется по фактической плотности пород, масса компонента — по содержанию в интервалах. Расчётные значения берутся из модели распознавания. Отрицательная ошибка означает недооценку, положительная — переоценку. При нулевом истинном значении относительная ошибка не определена. Если данных о массе нет, значение не заменяется нулём.', '']
+             'Истинный объём — объединение минерализованных интервалов одного вида. Истинная масса вычисляется по фактической плотности пород, масса компонента — по содержанию в интервалах. Расчётные значения берутся из модели распознавания. При наличии сценариев ресурсные ошибки относятся к базовому заполненному объёму, а пространственные метрики выше — к полным геометрическим блокам. Отрицательная ошибка означает недооценку, положительная — переоценку. При нулевом истинном значении относительная ошибка не определена. Если данных о массе нет, значение не заменяется нулём.', '']
     if len(runs)>1:
         names={'volume_m3':'Объём','ore_mass_t':'Масса породы','component_mass_t':'Масса компонента'}
         lines+=_table(['Показатель','Средняя абсолютная относительная ошибка, %','Стандартное отклонение, п.п.','Число оценок'],[
             [names[k],_fmt(v['mean']),_fmt(v['std']),v['count']] for k,v in summary['absolute_relative_resource_error_pct'].items()])
+    if summary.get('full_block_detected_resource_error_pct',{}).get('volume_m3',{}).get('count',0):
+        lines+=['**Сравнение при одинаковой геометрии найденных блоков.** Средние абсолютные относительные ошибки по истинному объёму и массе внутри выделенных блоков; нулевые знаменатели исключены.','']
+        names={'volume_m3':'Объём','ore_mass_t':'Масса породы','component_mass_t':'Масса компонента'}
+        lines+=_table(['Показатель','Полные блоки, %','Базовая оценка, %','Число оценок (полные / базовая)'],[
+            [names[key],_fmt(summary['full_block_detected_resource_error_pct'][key]['mean']),_fmt(summary['detected_resource_error_pct'][key]['mean']),
+             f"{summary['full_block_detected_resource_error_pct'][key]['count']} / {summary['detected_resource_error_pct'][key]['count']}"] for key in RESOURCE_KEYS])
     for run in runs:
         lines+=[f"### Seed карты {run['map_seed']}",'']
         lines+=_table(['Ископаемое','Precision','Recall','F1','IoU','Истинный объём, м³','Модельный объём, м³','Ошибка объёма'],[
@@ -65,6 +71,21 @@ def render_report(runs, summary, failures=()):
         lines+=_table(['Ископаемое','Истинная масса породы, т','Модельная масса породы, т','Ошибка массы породы','Истинная масса компонента, т','Модельная масса компонента, т','Ошибка массы компонента'],[
             [m['name'],_fmt(m['resource_errors']['ore_mass_t']['truth']),_fmt(m['resource_errors']['ore_mass_t']['predicted']),_error(m['resource_errors']['ore_mass_t']['relative_error_pct']),
              _fmt(m['resource_errors']['component_mass_t']['truth']),_fmt(m['resource_errors']['component_mass_t']['predicted']),_error(m['resource_errors']['component_mass_t']['relative_error_pct'])] for m in run['minerals']])
+        scenario_rows=[];comparison_rows=[]
+        labels={'volume_m3':'Объём, м³','ore_mass_t':'Масса породы, т','component_mass_t':'Масса компонента, т'}
+        for mineral in run['minerals']:
+            if not mineral.get('resource_scenarios') or mineral['stages']['all']['predicted_m3']==0:continue
+            for key,values in mineral['resource_scenarios'].items():
+                scenario_rows.append([mineral['name'],labels[key],*[_fmt(values[k]) for k in ('truth','lower','base','upper')],
+                                      'н/д' if values['truth_in_range'] is None else 'да' if values['truth_in_range'] else 'нет'])
+                original=mineral['full_block_detected_resource_errors'][key];new=mineral['detected_resource_errors'][key]
+                comparison_rows.append([mineral['name'],labels[key],_fmt(new['truth']),_fmt(original['predicted']),_fmt(new['predicted']),
+                                        _error(original['relative_error_pct']),_error(new['relative_error_pct'])])
+        if scenario_rows:
+            lines+=['**Сценарии для выделенных видов.** Истинное значение относится ко всей карте; попадание в интервал не является статистической вероятностью.','']
+            lines+=_table(['Ископаемое','Показатель','Истина','Нижняя','Базовая','Верхняя','Истина в диапазоне'],scenario_rows)
+            lines+=['**Проверка оценок внутри выделенных блоков.** Здесь истина ограничена геометрией найденных блоков того же минерала; пропущенные вне этой области залежи не смешиваются с ошибкой заполнения.','']
+            lines+=_table(['Ископаемое','Показатель','Истина в блоках','Полные блоки','Базовая оценка','Ошибка полных блоков','Ошибка базовой'],comparison_rows)
         aggregate=run['stages']['all'];outside=run['coverage']['truth_outside_grid_m3'];types=run['mineral_type_detection']
         lines += [f"Совпадение по названиям типов: **{types['matching_count']} из {types['truth_count']}**. Типов, присутствующих только в результате (без учёта пространственного совпадения): {len(types['false_positive_types'])}.", '',
                   f"Объём истинной минерализации вне вертикального диапазона восстановленной карты: {_fmt(outside,0)} м³. Recall внутри этого диапазона: {_pct(aggregate['recall_within_grid'])}.", '']
@@ -108,6 +129,15 @@ def write_reports(runs, output, *, failures=()):
         {'map_seed':r['map_seed'],'observation_seed':r.get('observation_seed'),'mineral_id':m['mineral_id'],'name':m['name'],'grade_unit':m['grade_unit'],
          **{f'{key}_{name}':value for key,values in m['resource_errors'].items() for name,value in values.items()}}
         for r in runs for m in r['minerals']])
+    _write_csv(root/'resource_scenarios_by_mineral.csv',['map_seed','mineral_id','resource','truth','lower','base','upper','truth_in_range'],[
+        {'map_seed':r['map_seed'],'mineral_id':m['mineral_id'],'resource':key,**values}
+        for r in runs for m in r['minerals'] for key,values in m.get('resource_scenarios',{}).items()])
+    _write_csv(root/'resource_comparison.csv',['map_seed','mineral_id','resource','domain','method','truth','predicted','signed_error','absolute_error','relative_error_pct','absolute_relative_error_pct'],[
+        {'map_seed':r['map_seed'],'mineral_id':m['mineral_id'],'resource':key,'domain':domain,'method':method,**values}
+        for r in runs for m in r['minerals'] for domain,method,field in (
+            ('full_map','base','resource_errors'),('full_map','full_blocks','full_block_reference_errors'),
+            ('selected_blocks','base','detected_resource_errors'),('selected_blocks','full_blocks','full_block_detected_resource_errors'))
+        for key,values in m.get(field,{}).items()])
     _write_csv(root/'failed_runs.csv',['map_seed','observation_seed','stage','error'],[
         {k:r[k] for k in ('map_seed','observation_seed','stage','error')} for r in failures])
     prospect_fields=('truth_m2','predicted_m2','tp_m2','fp_m2','fn_m2',*METRICS)

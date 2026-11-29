@@ -5,7 +5,9 @@ import unittest
 from copy import deepcopy
 
 from test_observations import campaign_config, small_map
-from geo_map.boreholes import point
+from geo_map.boreholes import point, validate_trajectory, SurfaceGeometry, TerrainTrajectoryError
+from geo_map.observation_tools import TruthSampler
+from geo_map.drilling_plan import validate_or_repair_holes
 from geo_map.observations import generate_observations
 
 
@@ -158,6 +160,88 @@ class InclinedBoreholeTests(unittest.TestCase):
             config["drilling"].update(layout="grid", hole_count=1, orientations=pattern)
             with self.subTest(pattern=pattern), self.assertRaises(ValueError):
                 generate_observations(self.truth, config, seed=1)
+
+    def stepped_terrain(self, first=8., second=-4.):
+        for index, elevation in enumerate((first,second)):
+            cell=self.truth['cells'][index]
+            cell['surface_elevation_m']=elevation
+            cell['intervals']=[{'from_depth_m':-elevation,'to_depth_m':30.,'rock_id':'ab'[index],
+                                'properties':{'density_g_cm3':2.,'porosity_percent':10.}}]
+            cell['mineralization']=[]
+        return TruthSampler(self.truth).surface
+
+    def test_manual_trajectory_over_a_drop_is_rejected_before_sampling(self):
+        self.stepped_terrain()
+        hole={**self.config['drilling']['holes'][0],'depth_m':16}
+        validate_trajectory(hole,self.truth['dimensions'])  # rectangular bounds alone pass
+        with self.assertRaisesRegex(TerrainTrajectoryError,'над поверхностью'):
+            self.generate()
+        self.assertEqual(self.config['drilling']['holes'][0]['x_m'],5)
+
+    def test_automatic_plan_repairs_drop_without_changing_length_angle_or_count(self):
+        surface=self.stepped_terrain()
+        self.config['drilling']={'layout':'grid','hole_count':1,'depth_m':16,'sample_length_m':5,
+                                  'orientations':[{'dip_deg':-60,'azimuth_deg':90}]}
+        original=deepcopy(self.config)
+        result=self.generate(seed=7);hole=result['tables']['borehole_collars'][0]
+        self.assertEqual(self.config,original)
+        self.assertEqual(result,self.generate(seed=7))
+        self.assertEqual(result['summary']['hole_count'],1)
+        self.assertEqual(result['summary']['terrain_adjusted_hole_count'],1)
+        self.assertEqual(result['summary']['drilled_m'],16)
+        self.assertEqual((hole['dip_deg'],hole['azimuth_deg'],hole['total_depth_m']),(-60,90,16))
+        adjustment=result['plan']['terrain_adjustments'][0]
+        actual={**hole,'x_m':adjustment['adjusted_x_m'],'y_m':adjustment['adjusted_y_m'],'depth_m':16}
+        surface.validate(actual)
+        self.assertGreater(adjustment['shift_m'],0)
+        self.assertEqual(result['tables']['borehole_lithology'][-1]['to_m'],16)
+        # No ore information influences the geometry correction.
+        self.truth['cells'][0]['mineralization']=[{'from_depth_m':-3,'to_depth_m':-2,'mineral':'Cu',
+            'average_grade':1,'grade_unit':'% Cu','deposit_id':'SECRET-DEPOSIT'}]
+        with_ore=self.generate(seed=7)
+        self.assertEqual(with_ore['plan']['terrain_adjustments'],result['plan']['terrain_adjustments'])
+        self.assertEqual(with_ore['tables']['borehole_collars'],result['tables']['borehole_collars'])
+
+    def test_vertical_hole_bottom_uses_absolute_elevation_and_relocates(self):
+        surface=self.stepped_terrain(first=-10.,second=0.)
+        self.config['drilling']={'layout':'grid','hole_count':2,'depth_m':30,'sample_length_m':5,'dip_deg':-90}
+        bundle=self.generate()
+        self.assertEqual(bundle['summary']['hole_count'],2)
+        self.assertEqual(bundle['summary']['terrain_adjusted_hole_count'],1)
+        self.assertEqual(bundle['summary']['drilled_m'],60)
+        adjustment=bundle['plan']['terrain_adjustments'][0]
+        self.assertIn('ниже дна',adjustment['reason'])
+        self.assertGreaterEqual(adjustment['adjusted_x_m'],10)
+        coords={(h['x_m'],h['y_m']) for h in bundle['tables']['borehole_collars']}
+        self.assertEqual(len(coords),2)
+        for h in bundle['tables']['borehole_collars']:
+            surface.validate({**h,'depth_m':h['total_depth_m']})
+
+    def test_impossible_automatic_geometry_fails_explicitly_instead_of_shortening(self):
+        self.stepped_terrain(first=-10.,second=-10.)
+        self.config['drilling']={'layout':'grid','hole_count':1,'depth_m':30,'sample_length_m':5,'dip_deg':-90}
+        with self.assertRaisesRegex(TerrainTrajectoryError,'не найдено допустимое устье'):
+            self.generate()
+        self.assertEqual(self.config['drilling']['depth_m'],30)
+
+    def test_interior_air_crossing_is_detected_even_when_endpoints_fit(self):
+        dimensions={**self.truth['dimensions'],'width_cells':3,'width_m':30}
+        surface=SurfaceGeometry(dimensions,{(0,0):8.,(1,0):-8.,(2,0):8.})
+        hole={'hole_id':'MID','x_m':2.,'y_m':5.,'depth_m':30.,'azimuth_deg':90,'dip_deg':-30}
+        validate_trajectory(hole,dimensions)
+        with self.assertRaisesRegex(TerrainTrajectoryError,'над поверхностью'):
+            surface.validate(hole)
+
+    def test_valid_holes_are_not_moved_and_adjusted_target_metadata_is_not_stale(self):
+        surface=self.stepped_terrain()
+        good={'hole_id':'GOOD','x_m':15.,'y_m':5.,'depth_m':10.,'dip_deg':-90,'azimuth_deg':0}
+        bad={'hole_id':'BAD','x_m':6.,'y_m':5.,'depth_m':16.,'dip_deg':-60,'azimuth_deg':90,'target':{'observation_id':'TEST'}}
+        first=deepcopy(good)
+        adjustments=validate_or_repair_holes([good,bad],surface)
+        self.assertEqual(good,first)
+        self.assertNotIn('target',bad)
+        self.assertTrue(adjustments[0]['originally_targeted'])
+        surface.validate(bad)
 
     def test_terminal_boundary_is_allowed_and_old_plans_remain_vertical(self):
         hole = self.config["drilling"]["holes"][0]

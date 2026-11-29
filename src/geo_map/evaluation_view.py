@@ -70,7 +70,21 @@ def _mineral_tables(run):
         [m['name'],_number(m['resource_errors']['ore_mass_t']['truth']),_number(m['resource_errors']['ore_mass_t']['predicted']),
          _error(m['resource_errors']['ore_mass_t']['relative_error_pct']),_number(m['resource_errors']['component_mass_t']['truth']),
          _number(m['resource_errors']['component_mass_t']['predicted']),_error(m['resource_errors']['component_mass_t']['relative_error_pct'])] for m in minerals])
-    return '<h4>Объём и пространственное совпадение</h4>'+volumes+'<h4>Масса породы и полезного компонента</h4>'+masses
+    result='<h4>Объём и пространственное совпадение</h4>'+volumes+'<h4>Масса породы и полезного компонента</h4>'+masses
+    labels={'volume_m3':'Объём, м³','ore_mass_t':'Масса породы, т','component_mass_t':'Масса компонента, т'}
+    scenarios=[];comparisons=[]
+    for mineral in minerals:
+        if not mineral.get('resource_scenarios') or mineral['stages']['all']['predicted_m3']==0:continue
+        for key,values in mineral['resource_scenarios'].items():
+            scenarios.append([mineral['name'],labels[key],*[_number(values[k]) for k in ('truth','lower','base','upper')],
+                              'н/д' if values['truth_in_range'] is None else 'да' if values['truth_in_range'] else 'нет'])
+            original=mineral['full_block_detected_resource_errors'][key];new=mineral['detected_resource_errors'][key]
+            comparisons.append([mineral['name'],labels[key],_number(new['truth']),_number(original['predicted']),_number(new['predicted']),
+                                _error(original['relative_error_pct']),_error(new['relative_error_pct'])])
+    if scenarios:
+        result+='<h4>Сценарии ресурсов (истина по всей карте)</h4>'+_table(['Ископаемое','Показатель','Истина','Нижняя','Базовая','Верхняя','Истина в диапазоне'],scenarios)
+        result+='<h4>Ошибка ресурсов внутри выделенных блоков</h4><p class="muted">Сравнение при одной геометрии найденных зон, без пропущенных за её пределами объёмов.</p>'+_table(['Ископаемое','Показатель','Истина в блоках','Полные блоки','Базовая оценка','Ошибка полных блоков','Ошибка базовой'],comparisons)
+    return result
 
 
 def _prospect_table(runs, *, include_seed=False):
@@ -128,6 +142,10 @@ def render_series_report(payload):
     labels={'volume_m3':'Объём','ore_mass_t':'Масса породы','component_mass_t':'Масса компонента'}
     out+=_details('Ошибки оценки объёма и массы',_table(['Показатель','Средняя абсолютная относительная ошибка, %','Стандартное отклонение, п.п.','Число оценок'],[
         [labels[key],_number(stats['mean']),_number(stats['std']),stats['count']] for key,stats in summary['absolute_relative_resource_error_pct'].items()]))
+    if summary.get('full_block_detected_resource_error_pct',{}).get('volume_m3',{}).get('count',0):
+        out+=_details('Сравнение ошибок внутри выделенных блоков',_table(['Показатель','Полные блоки, %','Базовая оценка, %','Число оценок (полные / базовая)'],[
+            [labels[key],_number(summary['full_block_detected_resource_error_pct'][key]['mean']),_number(summary['detected_resource_error_pct'][key]['mean']),
+             f"{summary['full_block_detected_resource_error_pct'][key]['count']} / {summary['detected_resource_error_pct'][key]['count']}"] for key in labels]))
     out+=_details('Перспективные участки по картам',_prospect_table(runs,include_seed=True))
     out+=_details('Подробные результаты по ископаемым', ''.join(_details(f'Seed карты {r["map_seed"]}',_mineral_tables(r)) for r in runs))
     return out

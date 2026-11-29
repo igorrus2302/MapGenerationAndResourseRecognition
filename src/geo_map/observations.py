@@ -14,7 +14,7 @@ from typing import Any
 from .boreholes import collar_bounds, orientation, validate_trajectory
 from .downhole_gamma import DEFAULT_SETTINGS as GAMMA_LOG_DEFAULTS, DownholeGammaLogger, TABLE_FIELDS as GAMMA_LOG_FIELDS, validate_gamma_logging
 from .downhole_magnetic import DEFAULT_SETTINGS as MAGNETIC_LOG_DEFAULTS, DownholeMagneticLogger, TABLE_FIELDS as MAGNETIC_LOG_FIELDS, validate_magnetic_logging
-from .drilling_plan import DEFAULT_RANDOM_FRACTION, target_boreholes
+from .drilling_plan import DEFAULT_RANDOM_FRACTION, target_boreholes, validate_or_repair_holes
 from .geophysical_observations import GEOPHYSICAL_DIRECTORIES, GEOPHYSICAL_TABLES, LEGACY_GEOPHYSICAL_TABLE, point_geojson, split_legacy_geophysical_bundle
 from .observation_tools import TruthSampler, _number, _rng, measure_grade
 from .observation_models import EXTRA_TABLE_FIELDS, extend_campaign, survey_preliminary, validate_extensions
@@ -233,6 +233,7 @@ def generate_observations(truth_map: dict[str, Any], config: dict[str, Any], see
     drilling = config["drilling"]
     geophysical_channels = {method: tables[table] for method, table in GEOPHYSICAL_TABLES.items()}
     holes = _plan_holes(dimensions, drilling, seed, geophysical_channels=geophysical_channels)
+    terrain_adjustments = validate_or_repair_holes(holes, sampler.surface, manual=drilling.get("layout") == "manual")
     gamma_enabled = config.get("downhole_gamma", {}).get("enabled", False)
     gamma_logger = DownholeGammaLogger(truth_map, config, seed, mineral_catalog) if gamma_enabled else None
     magnetic_enabled = config.get("downhole_magnetic", {}).get("enabled", False)
@@ -331,8 +332,8 @@ def generate_observations(truth_map: dict[str, Any], config: dict[str, Any], see
                      "coordinate_system": "local_cartesian", "width_m": dimensions["width_m"], "height_m": dimensions["height_m"]},
         "plan": {"layout": config["drilling"].get("layout", "grid"), "sample_length_m": step,
                  "borehole_path": "straight", "borehole_depth_reference": "measured_depth_m",
-                 "ideal": ideal, "analytes": [{key: item[key] for key in ("analyte", "unit", "detection_limit")} for item in config["analytes"]], "methods": extra["methods"]},
-        "summary": {"hole_count": len(holes), "drilled_m": round(sum(hole["depth_m"] for hole in holes), 6),
+                 "ideal": ideal, "terrain_adjustments": terrain_adjustments, "analytes": [{key: item[key] for key in ("analyte", "unit", "detection_limit")} for item in config["analytes"]], "methods": extra["methods"]},
+        "summary": {"hole_count": len(holes), "terrain_adjusted_hole_count": len(terrain_adjustments), "drilled_m": round(sum(hole["depth_m"] for hole in holes), 6),
                     "vertical_hole_count": sum(hole["dip_deg"] == -90 for hole in holes),
                     "inclined_hole_count": sum(hole["dip_deg"] != -90 for hole in holes),
                     "sample_count": sample_count, "missing_sample_count": planned_samples - sample_count,

@@ -8,7 +8,7 @@ import math
 import random
 from typing import Any
 
-from .boreholes import direction, point, validate_trajectory
+from .boreholes import direction, validate_trajectory, horizontal_sections, SurfaceGeometry, trace_edges as _trace_edges
 
 
 def measure_grade(value: float, analyte: dict[str, Any], noise: dict[str, Any], seed: int,
@@ -51,23 +51,13 @@ def surface_grid_shape(dimensions: dict[str, Any], count: int) -> tuple[int, int
     return columns, math.ceil(count / columns)
 
 
-def _trace_edges(cuts: set[float]) -> list[float]:
-    """Merge numerically simultaneous crossings without discarding thin intervals."""
-    ordered = sorted(cuts)
-    edges = [ordered[0]]
-    for value in ordered[1:-1]:
-        tolerance = 16 * max(math.ulp(value), math.ulp(edges[-1]), math.ulp(ordered[-1]))
-        if value - edges[-1] > tolerance and ordered[-1] - value > tolerance:
-            edges.append(value)
-    return [*edges, ordered[-1]]
-
-
 class TruthSampler:
     """Internal sampler. None of its source records are exported as observations."""
 
     def __init__(self, truth_map: dict[str, Any]):
         self.dimensions = truth_map["dimensions"]
         self.cells = {(cell["x_index"], cell["y_index"]): cell for cell in truth_map["cells"]}
+        self.surface = SurfaceGeometry(self.dimensions, {key:cell.get("surface_elevation_m",0) for key,cell in self.cells.items()})
 
     def column(self, x_m: float, y_m: float) -> dict[str, Any]:
         dims = self.dimensions
@@ -108,30 +98,13 @@ class TruthSampler:
         if not 0 <= from_m < to_m <= hole["depth_m"]:
             raise ValueError("Недопустимый интервал вдоль ствола скважины")
         validate_trajectory(hole, self.dimensions)
-        dx, dy, dz = direction(hole)
-        collar_depth = -self.column(hole["x_m"], hole["y_m"]).get("surface_elevation_m", 0)
-        if collar_depth + to_m * dz > self.dimensions["depth_m"] + 1e-9:
-            raise ValueError(f"{hole['hole_id']}: траектория опускается ниже дна модели")
-        horizontal_cuts = {from_m, to_m}
-        step = self.dimensions["cell_size_m"]
-        for origin, velocity in ((hole["x_m"], dx), (hole["y_m"], dy)):
-            if velocity == 0:
-                continue
-            low, high = sorted((origin + from_m * velocity, origin + to_m * velocity))
-            for index in range(math.floor(low / step) + 1, math.ceil(high / step)):
-                crossing = (index * step - origin) / velocity
-                if from_m < crossing < to_m:
-                    horizontal_cuts.add(crossing)
+        _, _, dz = direction(hole)
+        collar_depth = self.surface.collar_depth(hole)
+        self.surface.check_bottom(hole, collar_depth, to_m)
         result = []
-        edges = _trace_edges(horizontal_cuts)
-        for start, end in zip(edges, edges[1:]):
-            x, y, _ = point(hole, (start + end) / 2)
-            # A boundary endpoint can round a few ulps outside the model.
-            x = min(math.nextafter(self.dimensions["width_m"], -math.inf), max(0.0, x))
-            y = min(math.nextafter(self.dimensions["height_m"], -math.inf), max(0.0, y))
-            cell = self.column(x, y)
-            if collar_depth + start * dz < -cell.get("surface_elevation_m", 0) - 1e-9:
-                raise ValueError(f"{hole['hole_id']}: траектория выходит над поверхностью рельефа")
+        for start, end, column in horizontal_sections(hole, self.dimensions, from_m, to_m):
+            cell = self.cells[column]
+            self.surface.check_entry(hole, collar_depth, start, column)
             cuts = {start, end}
             for interval in [*cell["intervals"], *cell["mineralization"]]:
                 for key in ("from_depth_m", "to_depth_m"):

@@ -91,9 +91,14 @@ MINERALS_PANEL = r'''
         <h3>Оценка объёма и массы залежей</h3>
         <div class="table-scroll">
           <table class="observation-table">
-            <thead><tr><th>Полезное ископаемое</th><th>Зоны, шт.</th><th>Модельный объём, м³</th><th>Из него прогноз, м³</th><th>Оценочная масса породы, т</th><th>Модельное содержание</th><th>Масса компонента</th><th>Рудные зоны</th></tr></thead>
+            <thead><tr><th>Полезное ископаемое</th><th>Зоны, шт.</th><th>Базовый объём, м³</th><th>Из него прогноз, м³</th><th>Базовая масса породы, т</th><th>Модельное содержание</th><th>Масса компонента</th><th>Рудные зоны</th></tr></thead>
             <tbody id="mineralDepositEstimates"></tbody>
           </table>
+        </div>
+        <div id="resourceScenarioPanel" class="hidden" style="margin-top:18px">
+          <h3>Сценарные оценки ресурсов</h3>
+          <div class="table-scroll"><table class="observation-table"><thead><tr><th>Полезное ископаемое</th><th>Сценарий</th><th>Объём, м³</th><th>Заполнение блоков</th><th>Масса породы, т</th><th>Масса компонента</th></tr></thead><tbody id="mineralResourceScenarios"></tbody></table></div>
+          <p class="muted">Нижняя, базовая и верхняя оценки — сценарии модели, а не доказанные запасы или доверительный интервал.</p>
         </div>
       </div>
       <div class="panel-card">
@@ -153,15 +158,18 @@ RECONSTRUCTION_SCRIPT = r'''
             (a.conflict_kinds.length?'<p>Ограничения: '+a.conflict_kinds.map(k=>escape(assessmentConflicts[k]??k)).join(' · ')+'</p>':'')+
             '<details class="evidence-breakdown"><summary>Вклад наблюдений в оценку</summary>'+(z.measured_intervals||[]).map(intervalAssessment).join('')+'</details>';
         }
-        const densitySource = {measured_core:'измерения плотности керна',rock_catalog:'справочник пород',unavailable:'нет данных о плотности'};
+        const densitySource = {measured_core:'измерения плотности керна',interpolated_core:'локальная интерполяция плотности',mixed_local:'комбинация локальных источников',rock_catalog:'справочник пород',unavailable:'нет данных о плотности'};
+        const scenarioNames={lower:'Нижняя',base:'Базовая',upper:'Верхняя'};
+        const fractionText = value => value==null?'н/д':fmt(value*100)+'%';
+        const scenarioRows = (r, prefix='') => Object.entries(r?.scenarios??{}).map(([key,v])=>'<tr data-resource-scenario="'+escape(key)+'">'+prefix+'<td>'+escape(scenarioNames[key]??key)+'</td><td>'+quantity(v.volume_m3)+'</td><td>'+fractionText(r.block_volume_m3>0?v.volume_m3/r.block_volume_m3:0)+'</td><td>'+quantity(v.ore_mass_t)+'</td><td>'+componentMass(v.component_mass_t)+'</td></tr>').join('');
         const resourceDetails = resources => {
           if(!resources)return '<p class="muted">Для оценки массы пересчитайте распознавание.</p>';
           return '<p><strong>Оценочный объём:</strong> '+quantity(resources.volume_m3)+' м³'+
             ' · <strong>Масса минерализованной породы:</strong> '+quantity(resources.ore_mass_t)+(resources.ore_mass_t==null?'':' т')+
             '<br><strong>Модельное среднее содержание:</strong> '+gradeText(resources)+' · <strong>Масса компонента:</strong> '+componentMass(resources.component_mass_t)+
-            '<br><strong>Принятая плотность:</strong> '+quantity(resources.density_t_m3)+(resources.density_t_m3==null?'':' т/м³')+
+            '<br><strong>Средняя плотность:</strong> '+quantity(resources.density_t_m3)+(resources.density_t_m3==null?'':' т/м³')+
             ' ('+escape(densitySource[resources.density_source]||'нет данных')+')'+
-            '<br><strong>Объём ячеек с пересечёнными пробами:</strong> '+quantity(resources.observed_cells_volume_m3)+' м³ · <strong>Объём интерполированных ячеек:</strong> '+quantity(resources.interpolated_cells_volume_m3)+' м³ · <strong>Объём гипотезы формы:</strong> '+quantity(resources.forecast_cells_volume_m3??0)+' м³</p>';
+            '<br><strong>Объём по пересечённым пробами ячейкам:</strong> '+quantity(resources.observed_cells_volume_m3)+' м³ · <strong>Объём интерполированных ячеек:</strong> '+quantity(resources.interpolated_cells_volume_m3)+' м³ · <strong>Объём гипотезы формы:</strong> '+quantity(resources.forecast_cells_volume_m3??0)+' м³</p>'+ (resources.scenarios?'<p><strong>Полный объём блоков:</strong> '+quantity(resources.block_volume_m3)+' м³ · <strong>Базовое заполнение:</strong> '+fractionText(resources.fill_fraction)+' · <strong>Покрытие данными плотности:</strong> '+fractionText(resources.density_coverage_fraction)+'</p><div class="table-scroll"><table class="observation-table"><thead><tr><th>Сценарий</th><th>Объём, м³</th><th>Заполнение</th><th>Масса породы, т</th><th>Масса компонента</th></tr></thead><tbody>'+scenarioRows(resources)+'</tbody></table></div>':'');
         };
         const coords = i => [i%nx, Math.floor(i/nx)%ny, Math.floor(i/plane)];
         const ore = new Map();
@@ -169,6 +177,7 @@ RECONSTRUCTION_SCRIPT = r'''
           if (!ore.has(i)) ore.set(i, []);
           ore.get(i).push({zone,status});
         }
+        const blockResources = new Map(zones.map(z=>[z.zone_id,new Map((z.resources?.block_estimates??[]).map(b=>[b.cell_index,b]))]));
         const minerals = [...new Map(zones.map(z => [z.mineral_id,z])).values()];
         // Older exports without the summary can derive the same counts from their zones.
         const deposits = model.mineral_deposit_estimates ?? minerals.map(mineral => {
@@ -189,6 +198,9 @@ RECONSTRUCTION_SCRIPT = r'''
           '<td data-resource-forecast-volume>'+quantity(z.resources?.forecast_cells_volume_m3??0)+'</td><td data-resource-ore-mass>'+quantity(z.resources?.ore_mass_t)+'</td><td>'+gradeText(z.resources)+'</td><td data-resource-component-mass>'+componentMass(z.resources?.component_mass_t)+'</td>'+
           '<td><button type="button" data-deposit-mineral="'+escape(z.mineral_id)+'">Показать зоны</button></td></tr>'
         ).join('') : '<tr><td colspan="8">Залежи по имеющимся наблюдениям не выделены.</td></tr>';
+        const scenarioDeposits=deposits.filter(z=>z.resources?.scenarios);
+        element('resourceScenarioPanel').classList.toggle('hidden',!scenarioDeposits.length);
+        element('mineralResourceScenarios').innerHTML=scenarioDeposits.map(z=>scenarioRows(z.resources,'<td>'+escape(z.name)+'</td>')).join('');
         const cards = values => values.map(([v,l]) => '<div class="metric-card"><strong>'+escape(v)+'</strong><span>'+escape(l)+'</span></div>').join('');
         element('mineralResultsMetrics').innerHTML = cards([[s.mineral_types,'видов ископаемых'],[s.estimated_deposit_count ?? s.mineral_zone_count,'предполагаемых залежей'],[s.observed_mineral_cells,'ячеек с положительными пробами'],[s.interpolated_mineral_cells,'интерполированных ячеек'],[s.forecast_mineral_cells??0,'предполагаемых ячеек'],[prospects.length,'перспективных участков']]);
         const svg = element('reconstructionSvg');
@@ -215,7 +227,8 @@ RECONSTRUCTION_SCRIPT = r'''
             'Высота: '+fmt(d.top_elevation_m-(z+1)*dz)+'…'+fmt(d.top_elevation_m-z*dz)+' м',
             'Порода: '+(r?.name || 'не определена'), 'Основание: '+supportLabels[model.lithology_support[i]]];
           const finds = (ore.get(i)||[]).map(({zone,status}) => zone.analyte+' · '+zone.zone_id+' · индекс зоны '+scoreText(zone.assessment)+' · '+(status===2?'положительная проба пересекает ячейку':status===1?'интерполяция между участками':'гипотеза формы (не подтверждена пробой)'));
-          return escape(info.concat(finds).join('\n'));
+          const local=(ore.get(i)||[]).flatMap(({zone})=>{const b=blockResources.get(zone.zone_id)?.get(i);return b?[zone.analyte+' · заполнение '+fractionText(b.fill_fraction.base)+' · содержание '+fmt(b.grade.base)+' '+zone.unit+' · плотность '+quantity(b.density_t_m3?.base)+' т/м³ · объём '+quantity(b.scenarios.base.volume_m3)+' м³']:[];});
+          return escape(info.concat(finds,local).join('\n'));
         }
         // Match the true-map controls, but render only cells assigned to mineral zones.
         const defaultAngle = -Math.PI / 4;
