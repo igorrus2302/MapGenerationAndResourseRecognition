@@ -66,7 +66,7 @@ def main() -> None:
         if args.viewer:
             # The recognition above has access to observations only.
             truth = json.loads(args.viewer_map.read_text(encoding="utf-8"))
-            build_viewer(truth, args.viewer, observations=observations, recognition=result)
+            build_viewer(truth, args.viewer, observations=observations, recognition=result, mineral_catalog=catalog)
     except (OSError, ValueError, KeyError) as error:
         parser.exit(1, f"Ошибка поиска: {error}\n")
     summary = result["summary"]

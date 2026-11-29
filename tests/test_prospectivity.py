@@ -68,6 +68,17 @@ class ProspectivityTests(unittest.TestCase):
         self.assertNotIn('depth_m',area)
         self.assertEqual(model,self.result())
 
+    def test_weighted_index_uses_distinct_compatible_families(self):
+        self.survey('magnetic');self.soil()
+        first=self.result()['prospective_areas'][0]['assessment']
+        self.survey('gamma')
+        scored=self.result()['prospective_areas'][0]['assessment']
+        self.assertGreater(scored['score'],first['score'])
+        self.assertEqual(scored['independent_support_families'],3)
+        self.assertEqual(len({p['family'] for p in scored['components']}),len(scored['components']))
+        self.assertAlmostEqual(scored['score'],sum(p['points'] for p in scored['components']),places=1)
+        self.assertTrue(all(p['points']<=p['weight'] for p in scored['components']))
+
     def test_no_single_family_or_distant_anomalies(self):
         self.survey('magnetic'); self.soil(anomaly=0)
         self.assertEqual(self.result()['prospective_areas'],[])

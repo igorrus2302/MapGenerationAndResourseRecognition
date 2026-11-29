@@ -12,6 +12,7 @@ from itertools import combinations
 from typing import Any
 
 from .boreholes import point as borehole_point
+from .evidence_assessment import zone_assessment, load_settings, sample_quality, duplicate_quality
 from .geophysical_observations import geophysical_rows
 from .recognition_geometry import forecast_extensions
 from .resource_estimates import CoreDensities, estimate_zone_resources, reference_densities, summarize_resources
@@ -140,8 +141,9 @@ def _summarize_deposit_estimates(zones: list[dict[str, Any]]) -> list[dict[str, 
 
 def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
                     mineral_catalog: dict[str, Any], *,
-                    rock_catalog: dict[str, Any] | None = None) -> dict[str, Any]:
+                    rock_catalog: dict[str, Any] | None = None, assessment_settings: dict | None = None) -> dict[str, Any]:
     """Build a spatial result without reading the generator configuration or true map."""
+    settings = load_settings(assessment_settings)
     campaign, tables = observations['campaign'], observations['tables']
     width, height = campaign['width_m'], campaign['height_m']
     holes = {r['hole_id']: r for r in tables.get('borehole_collars', [])}
@@ -271,8 +273,8 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
     for target in targets:
         if target['kind'] == 'mineralized_interval':
             positive_targets[target['mineral_id']].append(target)
-    failed = {(r['parent_sample_id'], r['analyte'], r['unit']) for r in tables.get('quality_control', [])
-              if r['qc_type'] == 'duplicate' and r['qc_flag'] == 'fail'}
+    duplicate_qc = duplicate_quality(tables.get('quality_control',[]))
+    failed = {key for key,flag in duplicate_qc.items() if flag=='fail'}
     zones = []
     mineral_radius = 2.5*max(dx,dy)
     corridor = math.hypot(dx,dy) / 2
@@ -301,6 +303,7 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
                 if censored and row.get('detection_limit', row['result_value']) >= threshold:
                     continue
                 grade = row.get('detection_limit', row['result_value']) if censored else row['result_value']
+                quality = settings['quality_factors'][sample_quality(row,duplicate_qc)]
                 depth = (row['sampling_depth_from_m']+row['sampling_depth_to_m'])/2 if source == 'trench' else None
                 sample_density = (
                     core_densities.overlap(row[site_key], row['from_m'], row['to_m'])
@@ -309,7 +312,7 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
                 for index, position, length in pieces(source, site, row['from_m'], row['to_m'], depth):
                     if length <= 0:
                         continue
-                    entry = (position, (source,row[site_key]), grade, target['target_id'] if target else None)
+                    entry = (position, (source,row[site_key]), grade, target['target_id'] if target else None, quality)
                     points_by_slice[index//plane].append(entry)
                     if target:
                         anchors_by_target[target['target_id']].append((index, position, grade))
@@ -342,17 +345,17 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
                 if all(math.dist(xyz,p[0]) > mineral_radius for p in positives):
                     continue
                 nearest = {}
-                for p, site, grade, target_id in points_by_slice[layer]:
+                for p, site, grade, target_id, quality in points_by_slice[layer]:
                     distance = math.dist(xyz,p)
                     if distance <= mineral_radius and (site not in nearest or distance < nearest[site][0]):
-                        nearest[site] = distance,grade,target_id,p
-                yes = [entry for entry in nearest.values() if entry[2]]
+                        nearest[site] = distance,grade,target_id,p,quality
+                yes = [entry for entry in nearest.values() if entry[2] and entry[4]>=settings['quality_factors']['not_checked']*.75]
                 if len(yes) < 2 or not _bracketed(xyz, [entry[3] for entry in yes], corridor):
                     continue
                 # Nearby measured negative intervals prevent bridging over them.
-                if any(d <= min(p[0] for p in yes) for d,_,tid,_ in nearest.values() if tid is None):
+                if any(d <= min(p[0] for p in yes) for d,_,tid,_,_ in nearest.values() if tid is None):
                     continue
-                weights = [1/max(d,min(dx,dy,dz)/2)**2 for d,_,_,_ in nearest.values()]
+                weights = [max(1e-9,q)/max(d,min(dx,dy,dz)/2)**2 for d,_,_,_,q in nearest.values()]
                 grade = sum(w*entry[1] for w,entry in zip(weights,nearest.values()))/sum(weights)
                 if grade >= threshold:
                     predicted[index] = (1,{p[2] for p in yes})
@@ -406,6 +409,8 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
             observed = sum(predicted[i][0] == 2 for i in component)
             interpolated = sum(predicted[i][0] == 1 for i in component)
             forecast = len(component)-observed-interpolated
+            mixed = sum(i in positive_cells and i in negative_cells for i in component)
+            assessment = zone_assessment(evidence, observed, interpolated, forecast, mixed, settings)
             resources = estimate_zone_resources(
                 cells=component,
                 observed_count=observed,
@@ -424,7 +429,7 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
                           'sample_count': len({(t['source'],t['site_id'],s) for t in evidence for s in t['sample_ids']}),
                           'measured_intervals': [{key: t[key] for key in
                                                   ('target_id', 'source', 'site_id', 'from_m', 'to_m',
-                                                   'sample_ids', 'peak_result', 'supporting_signals',
+                                                   'sample_ids', 'peak_result', 'supporting_signals', 'assessment', 'assay_evidence',
                                                    'qc_warning_sample_ids', 'laboratory_alerts')}
                                                  for t in evidence],
                           'signals': sorted({s for t in evidence for s in t['supporting_signals']}),
@@ -436,8 +441,11 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
                               for tid in sorted(ids) if tid in forecast_details and any(
                                   predicted[i][0] == 3 and tid in predicted[i][1] for i in component)],
                           'resources': resources,
+                          'assessment': assessment,
                           'cells': [[i,predicted[i][0]] for i in sorted(component)]})
 
+    for rank, zone in enumerate(sorted(zones,key=lambda z:(-z['assessment']['score'],z['zone_id'])),1):
+        zone['assessment']['rank']=rank
     deposit_estimates = _summarize_deposit_estimates(zones)
     return {'data_kind': 'reconstructed_geological_map', 'schema_version': '1.3', 'campaign': campaign,
             'dimensions': {'width_m': width,'height_m': height,'top_elevation_m': top,'bottom_elevation_m': bottom,

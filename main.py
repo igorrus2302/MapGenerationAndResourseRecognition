@@ -182,7 +182,7 @@ def run_expedition(data: dict, output: Path, observation_config: dict, observati
     )
     viewer_path = build_viewer(data, output / "map_view.html", observations=observations, recognition=recognition,
                                observation_config=observation_config, observation_seed=observation_seed,
-                               preliminary_collected=preliminary_collected)
+                               preliminary_collected=preliminary_collected, mineral_catalog=mineral_catalog)
 
     dimensions = data["dimensions"]
     statistics = data["statistics"]

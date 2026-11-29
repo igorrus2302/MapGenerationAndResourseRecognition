@@ -86,8 +86,14 @@ class RecognitionTests(unittest.TestCase):
         self.assertTrue(check["density_g_cm3"]["compatible"])
         self.assertFalse(check["porosity_percent"]["compatible"])
         properties[0]["qc_flag"] = "fail"
-        self.assertEqual(targets()[0]["from_m"], 10)
-        self.assertNotIn("core_properties", targets()[1]["geology"])
+        # Failed core measurements are missing evidence, not a contradiction.
+        # The other interval has an actual incompatible measured property and ranks lower.
+        first, second = targets()
+        self.assertEqual(first["from_m"],0)
+        self.assertNotIn("core_properties", first["geology"])
+        self.assertFalse(any(c["kind"]=="incompatible_core" for c in first["assessment"]["conflicts"]))
+        self.assertTrue(any(c["kind"]=="incompatible_core" for c in second["assessment"]["conflicts"]))
+        self.assertGreater(first["assessment"]["score"],second["assessment"]["score"])
 
     def test_composites_rock_ranges_and_links_the_logged_contact(self):
         logs = self.tables["borehole_lithology"]

@@ -73,6 +73,10 @@ def forecast_extensions(grid, target, rule, anchors, lithology, support, rock_co
     signals = set(target['supporting_signals'])
     if not anchors or geometry not in SHAPE_PROFILES or not signals & GEOLOGICAL_SIGNALS:
         return {}, None
+    assessment = target.get('assessment')
+    if assessment is not None and not assessment['forecast_allowed']:
+        return {}, None
+    scale = assessment['forecast_scale'] if assessment is not None else 1.
     threshold = target['threshold']
     # Require more than a marginal threshold crossing, or consecutive positive samples.
     grade = median(a[2] for a in anchors)
@@ -102,6 +106,7 @@ def forecast_extensions(grid, target, rule, anchors, lithology, support, rock_co
     else:
         axes = ((1.,0.,0.), (0.,1.,0.), (0.,0.,1.))
         pads = (lateral, lateral, vertical)
+    pads = tuple(pad*scale for pad in pads)
     points = [a[1] for a in anchors]
     projections = [[_dot(p, axis) for p in points] for axis in axes]
     centers = [(min(p)+max(p))/2 for p in projections]
@@ -141,6 +146,6 @@ def forecast_extensions(grid, target, rule, anchors, lithology, support, rock_co
                 connected[neighbor] = candidates[neighbor]
                 queue.append(neighbor)
     details = {'target_id': target['target_id'], 'geometry': geometry, 'fault_oriented': oriented,
-               'measured_interval_m': length, 'extra_radii_m': [round(p, 3) for p in pads],
+               'measured_interval_m': length, 'evidence_scale': scale, 'extra_radii_m': [round(p, 3) for p in pads],
                'compatible_rock_ids': sorted(relevant), 'candidate_cell_count': len(connected)}
     return connected, details

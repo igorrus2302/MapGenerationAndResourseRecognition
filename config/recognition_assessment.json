@@ -1,0 +1,35 @@
+{
+  "version": "1.0",
+  "target_weights": {
+    "assay": 48,
+    "geology": 18,
+    "core": 8,
+    "soil": 8,
+    "magnetic": 6,
+    "radiometry": 6,
+    "terrain": 6
+  },
+  "prospect_weights": {
+    "geochemistry": 30,
+    "magnetic": 25,
+    "radiometry": 25,
+    "geology": 20
+  },
+  "quality_factors": {
+    "pass": 1.0,
+    "not_checked": 0.85,
+    "warning": 0.6
+  },
+  "conflict_penalties": {
+    "incompatible_lithology": 10,
+    "incompatible_core": 12,
+    "laboratory_warning": 3,
+    "laboratory_fail": 6
+  },
+  "minimum_forecast_score": 55,
+  "severe_conflict_fraction": 0.5,
+  "minimum_forecast_scale": 0.7,
+  "zone_spatial_weight": 0.35,
+  "zone_mixed_cell_penalty": 10,
+  "prospect_higher_priority_score": 55
+}

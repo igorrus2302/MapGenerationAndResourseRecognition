@@ -2,6 +2,20 @@
 
 RECONSTRUCTION_STYLES = r'''
     .reconstruction-panel { margin-bottom:18px; }
+    .evaluation-reports { display:grid; gap:18px; margin-top:18px; }
+    .evaluation-panel { min-width:0; }
+    .evaluation-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+    .evaluation-heading h2 { margin:0 0 5px; }
+    .evaluation-heading p { margin:0; }
+    .evaluation-download { display:inline-block; padding:7px 10px; border:1px solid var(--line); background:var(--surface); color:var(--ink); text-decoration:none; font-size:12px; }
+    .evaluation-download:hover { border-color:var(--highlight); }
+    .evaluation-metrics { margin:14px 0; }
+    .evaluation-details { margin-top:12px; padding-top:10px; border-top:1px solid var(--line); }
+    .evaluation-details summary { cursor:pointer; font-weight:650; color:var(--ink); padding:3px 0 8px; }
+    .evaluation-details h4 { margin:12px 0 6px; font-size:13px; }
+    .evaluation-table td { white-space:normal; }
+    .evaluation-note { margin:10px 0; color:var(--muted); font-size:12px; }
+
     .reconstruction-controls { display:flex; flex-wrap:wrap; gap:12px; align-items:end; margin:12px 0; }
     .reconstruction-controls label { flex:1 1 135px; min-width:0; max-width:420px; margin:0; }
     .reconstruction-controls select, .reconstruction-controls input { display:block; width:100%; margin-top:5px; }
@@ -13,6 +27,13 @@ RECONSTRUCTION_STYLES = r'''
     .reconstruction-legend { display:flex; gap:8px 14px; flex-wrap:wrap; margin:12px 0 0; font-size:12px; color:var(--muted); }
     .reconstruction-svg [data-prospect]:hover { stroke:#92400e; stroke-width:2; }
     .reconstruction-svg [data-prospect][data-active="true"] { stroke:#92400e; stroke-width:2; fill-opacity:.4; }
+    .evidence-score { display:inline-block; border:1px solid var(--line); padding:3px 8px; font-size:13px; font-weight:650; }
+    .evidence-score[data-level="high"] { color:#166534; background:#f0fdf4; }
+    .evidence-score[data-level="moderate"] { color:#854d0e; background:#fffbeb; }
+    .evidence-score[data-level="limited"] { color:#7c2d12; background:#fff7ed; }
+    .evidence-breakdown { margin:10px 0; font-size:12px; }
+    .evidence-breakdown summary { cursor:pointer; color:var(--ink); }
+    .evidence-breakdown .observation-table { min-width:0; margin:6px 0; }
     .prospect-observations { margin-top:8px; font-size:12px; line-height:1.5; }
     .prospect-observations summary { cursor:pointer; color:var(--ink); }
     .prospect-observations ul { margin:7px 0; padding-left:18px; max-height:180px; overflow:auto; }
@@ -55,6 +76,7 @@ RECONSTRUCTION_HTML = r'''
           <div id="reconstructionLegend" class="reconstruction-legend"></div>
           <div id="reconstructionProspectDetail" class="selection-detail hidden"></div>
         </div>
+        __QUALITY_REPORTS_HTML__
       </div>
 '''
 
@@ -76,12 +98,13 @@ MINERALS_PANEL = r'''
       </div>
       <div class="panel-card">
         <div class="profile-heading"><h3>Выделенные рудные зоны</h3><select id="mineralResultsFilter" aria-label="Фильтр ископаемых"><option value="">Все ископаемые</option></select></div>
+        <p class="muted">Индекс обоснованности и полнота применимых методов — расчётные баллы, не вероятности. Поддержка границ учитывает независимые участки и долю непосредственно опробованных ячеек.</p>
         <div id="mineralZoneList" style="margin-top:14px"></div>
       </div>
       <div class="panel-card" style="margin-top:18px">
         <h3>Перспективные участки без прямого подтверждения</h3>
         <p class="muted">Участки выделены по совпадению разных семейств признаков. Границы — только горизонтальная область наблюдений, а не контур залежи. Вид ископаемого, глубина, объём и масса не установлены.</p>
-        <div class="table-scroll"><table class="observation-table"><thead><tr><th>Участок</th><th>X / Y, м</th><th>Совпавшие семейства</th><th>Площадь проекции, м²</th><th>Ячейки без траектории скважины</th><th>Наблюдения</th></tr></thead><tbody id="prospectiveAreaList"></tbody></table></div>
+        <div class="table-scroll"><table class="observation-table"><thead><tr><th>Участок</th><th>X / Y, м</th><th>Совпавшие семейства / индекс</th><th>Площадь проекции, м²</th><th>Ячейки без траектории скважины</th><th>Наблюдения</th></tr></thead><tbody id="prospectiveAreaList"></tbody></table></div>
         <h3 style="margin-top:18px">Отдельные аномалии</h3>
         <div id="mineralAnomaliesSummary" class="selection-detail"></div>
         <div class="table-scroll"><table class="observation-table"><thead><tr><th>Проба</th><th>Компонент</th><th>X / Y, м</th><th>Результат / порог</th></tr></thead><tbody id="mineralAnomalyList"></tbody></table></div>
@@ -110,6 +133,26 @@ RECONSTRUCTION_SCRIPT = r'''
           value >= .001 ? fmt(value*1000)+' кг' : Number(value*1e6).toLocaleString('ru-RU',{maximumFractionDigits:3})+' г';
         const gradeText = resources => resources?.average_grade == null ? 'н/д' :
           Number(resources.average_grade).toLocaleString('ru-RU',{maximumFractionDigits:6})+' '+escape(resources.grade_unit);
+        const assessmentLevels = {high:'высокий',moderate:'средний',limited:'ограниченный'};
+        const assessmentFamilies = {assay:'Лабораторные анализы',geology:'Геологические признаки',core:'Керн: плотность и пористость',soil:'Почвенная геохимия',magnetic:'Магнитные измерения',radiometry:'Радиометрия',terrain:'Рельеф и обнажения',geochemistry:'Геохимия'};
+        const assessmentStatuses = {missing:'Нет данных',not_applicable:'Неприменимо',supporting:'Поддерживает',observed_without_confirmation:'Измерено, подтверждения нет'};
+        const assessmentConflicts = {incompatible_lithology:'Несоответствие пород модели',incompatible_core:'Несовместимые свойства керна',laboratory_warning:'Предупреждение лабораторного контроля по компоненту',laboratory_fail:'Ошибка лабораторного контроля по компоненту'};
+        const forecastBlockers = {no_direct_assay:'нет прямого анализа',insufficient_index:'недостаточный индекс',strong_conflict:'существенное противоречие',unreliable_samples:'предупреждения контроля проб',no_geological_basis:'нет геологического обоснования формы'};
+        const scoreBadge = a => a?.score==null?'': '<span class="evidence-score" data-assessment-index="'+fmt(a.score)+'" data-level="'+escape(a.level)+'">'+fmt(a.score)+' / 100 · '+escape(assessmentLevels[a.level]??a.level)+'</span>';
+        const scoreText = a => a?.score==null?'н/д':fmt(a.score)+' / 100';
+        function intervalAssessment(t){
+          const a=t.assessment;if(!a)return '';
+          return '<details class="evidence-breakdown"><summary>'+escape(t.target_id)+' · '+escape(t.site_id)+' '+fmt(t.from_m)+'–'+fmt(t.to_m)+' м · '+scoreText(a)+'</summary>'+
+            '<p>Полнота применимых методов: '+scoreText({score:a.coverage_score})+' · Качество проб: '+fmt(a.assay_quality*100)+' / 100 · Прогноз формы: '+(a.forecast_allowed?'допустим по индексу':'ограничен: '+(a.forecast_blockers??[]).map(k=>escape(forecastBlockers[k]??k)).join(', '))+'</p>'+
+            '<div class="table-scroll"><table class="observation-table"><thead><tr><th>Признак</th><th>Вклад / вес</th><th>Статус</th></tr></thead><tbody>'+a.components.map(p=>'<tr><td>'+escape(assessmentFamilies[p.family]??p.family)+'</td><td>'+(p.applicable?fmt(p.points)+' / '+fmt(p.weight):'—')+'</td><td>'+escape(assessmentStatuses[p.status]??p.status)+'</td></tr>').join('')+'</tbody></table></div>'+
+            '<p>Штрафы: '+(a.conflicts.length?a.conflicts.map(c=>escape(assessmentConflicts[c.kind]??c.kind)+' (−'+fmt(c.penalty_points)+')').join(' · '):'нет')+'</p></details>';
+        }
+        function zoneAssessment(z){
+          const a=z.assessment;if(!a)return '';
+          return '<p><strong>Индекс обоснованности:</strong> '+scoreBadge(a)+'<br><strong>Наличие:</strong> '+scoreText({score:a.occurrence_score})+' · <strong>Поддержка границ:</strong> '+scoreText({score:a.spatial_score})+' · <strong>Полнота методов:</strong> '+scoreText({score:a.coverage_score})+'<br>Независимых участков: '+fmt(a.independent_sites)+' · Смешанных ячеек с положительными и отрицательными пробами: '+fmt(a.mixed_sample_cells)+'</p>'+
+            (a.conflict_kinds.length?'<p>Ограничения: '+a.conflict_kinds.map(k=>escape(assessmentConflicts[k]??k)).join(' · ')+'</p>':'')+
+            '<details class="evidence-breakdown"><summary>Вклад наблюдений в оценку</summary>'+(z.measured_intervals||[]).map(intervalAssessment).join('')+'</details>';
+        }
         const densitySource = {measured_core:'измерения плотности керна',rock_catalog:'справочник пород',unavailable:'нет данных о плотности'};
         const resourceDetails = resources => {
           if(!resources)return '<p class="muted">Для оценки массы пересчитайте распознавание.</p>';
@@ -159,7 +202,7 @@ RECONSTRUCTION_SCRIPT = r'''
         function drawProspectDetail() {
           const el=element('reconstructionProspectDetail'), area=prospects.find(p=>p.prospect_id===selectedProspect);
           el.classList.toggle('hidden',!area || !showProspects());
-          el.textContent=area?area.prospect_id+' · '+prospectFamilyText(area)+' · '+area.max_coincident_families+' совпавших семейства · глубина и запасы не определены':'';
+          el.textContent=area?area.prospect_id+' · '+prospectFamilyText(area)+' · '+area.max_coincident_families+' совпавших семейства · индекс '+scoreText(area.assessment)+' · глубина и запасы не определены':'';
         }
         function matching(i) {
           if(evidenceFilter.value==='prospective')return [];
@@ -171,7 +214,7 @@ RECONSTRUCTION_SCRIPT = r'''
           const info = ['X: '+fmt(x*dx)+'–'+fmt((x+1)*dx)+' м · Y: '+fmt(y*dy)+'–'+fmt((y+1)*dy)+' м',
             'Высота: '+fmt(d.top_elevation_m-(z+1)*dz)+'…'+fmt(d.top_elevation_m-z*dz)+' м',
             'Порода: '+(r?.name || 'не определена'), 'Основание: '+supportLabels[model.lithology_support[i]]];
-          const finds = (ore.get(i)||[]).map(({zone,status}) => zone.analyte+' · '+zone.zone_id+' · '+(status===2?'положительная проба пересекает ячейку':status===1?'интерполяция между участками':'гипотеза формы (не подтверждена пробой)'));
+          const finds = (ore.get(i)||[]).map(({zone,status}) => zone.analyte+' · '+zone.zone_id+' · индекс зоны '+scoreText(zone.assessment)+' · '+(status===2?'положительная проба пересекает ячейку':status===1?'интерполяция между участками':'гипотеза формы (не подтверждена пробой)'));
           return escape(info.concat(finds).join('\n'));
         }
         // Match the true-map controls, but render only cells assigned to mineral zones.
@@ -280,10 +323,10 @@ RECONSTRUCTION_SCRIPT = r'''
         });
         const labels={host_rock:'Вмещающая порода',observed_fault:'Разлом',steep_fault:'Крутой разлом',observed_contact:'Контакт пород',intrusive_rock:'Интрузия',compatible_core_properties:'Плотность и пористость',adjacent_positive_samples:'Смежные положительные пробы',nearby_soil_anomaly:'Почвенная аномалия',terrain_bauxite_depression:'Рельеф',terrain_exposed_host:'Обнажение',geophysics_magnetic:'Магнитная аномалия',geophysics_gamma:'Гамма-аномалия',downhole_gamma_anomaly:'Гамма-каротаж',downhole_magnetic_anomaly:'Магнитный каротаж'};
         function drawResults(){
-          const list=zones.filter(z=>!resultsFilter.value||z.mineral_id===resultsFilter.value);
+          const list=zones.filter(z=>!resultsFilter.value||z.mineral_id===resultsFilter.value).sort((a,b)=>(b.assessment?.score??0)-(a.assessment?.score??0));
           element('mineralZoneList').innerHTML=list.length?list.map(z=>{
             const b=z.bounds_m;
-            return '<article class="zone-card" style="--zone-color:'+escape(z.color)+'"><h3>'+escape(z.name)+' · '+escape(z.analyte)+'</h3><div class="muted">'+escape(z.zone_id)+' · '+escape(z.sites.join(', '))+'</div><p><strong>Пиковое измеренное содержание:</strong> '+fmt(z.peak_measured_grade)+' '+escape(z.unit)+' (порог '+fmt(z.threshold)+')<br><strong>Пробы:</strong> '+z.sample_count+' · <strong>Ячейки:</strong> '+z.observed_cell_count+' по наблюдениям, '+z.interpolated_cell_count+' по интерполяции, '+(z.forecast_cell_count??0)+' по гипотезе формы<br><strong>Границы сеточной зоны:</strong> X '+b.x.map(fmt).join('–')+' м, Y '+b.y.map(fmt).join('–')+' м, отметки '+b.elevation.map(fmt).join('…')+' м</p>'+resourceDetails(z.resources)+'<p><strong>Измеренные интервалы:</strong> '+(z.measured_intervals||[]).map(t=>escape(t.site_id)+' '+fmt(t.from_m)+'–'+fmt(t.to_m)+' м вдоль траектории').join(' · ')+'</p><p>'+z.signals.map(x=>'<span class="zone-tag">'+escape(labels[x]||x)+'</span>').join('')+'</p><button data-zone="'+escape(z.zone_id)+'">Показать на карте</button></article>';
+            return '<article class="zone-card" style="--zone-color:'+escape(z.color)+'"><h3>'+escape(z.name)+' · '+escape(z.analyte)+'</h3><div class="muted">'+escape(z.zone_id)+' · '+escape(z.sites.join(', '))+'</div>'+zoneAssessment(z)+'<p><strong>Пиковое измеренное содержание:</strong> '+fmt(z.peak_measured_grade)+' '+escape(z.unit)+' (порог '+fmt(z.threshold)+')<br><strong>Пробы:</strong> '+z.sample_count+' · <strong>Ячейки:</strong> '+z.observed_cell_count+' по наблюдениям, '+z.interpolated_cell_count+' по интерполяции, '+(z.forecast_cell_count??0)+' по гипотезе формы<br><strong>Границы сеточной зоны:</strong> X '+b.x.map(fmt).join('–')+' м, Y '+b.y.map(fmt).join('–')+' м, отметки '+b.elevation.map(fmt).join('…')+' м</p>'+resourceDetails(z.resources)+'<p><strong>Измеренные интервалы:</strong> '+(z.measured_intervals||[]).map(t=>escape(t.site_id)+' '+fmt(t.from_m)+'–'+fmt(t.to_m)+' м вдоль траектории').join(' · ')+'</p><p>'+z.signals.map(x=>'<span class="zone-tag">'+escape(labels[x]||x)+'</span>').join('')+'</p><button data-zone="'+escape(z.zone_id)+'">Показать на карте</button></article>';
           }).join(''):'<p class="muted">Нет выделенных зон для выбранного компонента.</p>';
         }
         resultsFilter.addEventListener('change',drawResults);
@@ -302,7 +345,7 @@ RECONSTRUCTION_SCRIPT = r'''
         });
         element('prospectiveAreaList').innerHTML=prospects.length?prospects.map(area=>{
           const details=area.evidence.map(e=>'<li>'+escape(prospectMethods[e.method]??e.method)+' · '+escape(e.observation_id)+(e.site_id?' · '+escape(e.site_id):'')+(e.analyte?' · '+escape(e.analyte):'')+(e.measured_from_m!=null?' · '+fmt(e.measured_from_m)+'–'+fmt(e.measured_to_m)+' м по скважине':'')+(e.qc_warning?' · предупреждение контроля качества':'')+'</li>').join('');
-          return '<tr data-prospect-row="'+escape(area.prospect_id)+'"><td><strong>'+escape(area.prospect_id)+'</strong><br>'+ (area.priority==='higher'?'Больше совпавших признаков':'На проверку')+'</td><td>'+area.center_xy_m.map(fmt).join(' / ')+'</td><td>'+fmt(area.max_coincident_families)+' · '+escape(prospectFamilyText(area))+'</td><td>'+fmt(area.footprint_area_m2)+'</td><td>'+fmt(area.undrilled_surface_cell_count)+' из '+fmt(area.surface_cells.length)+'</td><td>'+escape(prospectMethodsText(area))+'<details class="prospect-observations"><summary>Источники ('+area.evidence.length+')</summary><ul>'+details+'</ul></details><button type="button" data-show-prospect="'+escape(area.prospect_id)+'">Показать на карте</button></td></tr>';
+          return '<tr data-prospect-row="'+escape(area.prospect_id)+'"><td><strong>'+escape(area.prospect_id)+'</strong><br>'+ (area.priority==='higher'?'Повышенный приоритет':'На проверку')+'</td><td>'+area.center_xy_m.map(fmt).join(' / ')+'</td><td>'+fmt(area.max_coincident_families)+' · '+escape(prospectFamilyText(area))+'<br>'+scoreBadge(area.assessment)+'</td><td>'+fmt(area.footprint_area_m2)+'</td><td>'+fmt(area.undrilled_surface_cell_count)+' из '+fmt(area.surface_cells.length)+'</td><td>'+escape(prospectMethodsText(area))+(area.assessment?'<details class="evidence-breakdown"><summary>Вклад совпавших признаков</summary><ul>'+area.assessment.components.map(c=>'<li>'+escape(assessmentFamilies[c.family]??c.family)+' · '+fmt(c.points)+' / '+fmt(c.weight)+' · '+escape(c.observation_id)+'</li>').join('')+'</ul></details>':'')+'<details class="prospect-observations"><summary>Источники ('+area.evidence.length+')</summary><ul>'+details+'</ul></details><button type="button" data-show-prospect="'+escape(area.prospect_id)+'">Показать на карте</button></td></tr>';
         }).join(''):'<tr><td colspan="6">Нет участков с совпадением двух разных семейств признаков.</td></tr>';
         element('prospectiveAreaList').addEventListener('click',event=>{
           const b=event.target.closest('[data-show-prospect]');if(!b)return;

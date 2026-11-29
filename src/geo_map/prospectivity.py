@@ -10,6 +10,7 @@ from collections import defaultdict, deque
 from itertools import combinations
 
 from .boreholes import point as borehole_point
+from .evidence_assessment import prospect_component, prospect_assessment, load_settings
 from .recognition_spatial import survey_radius
 
 
@@ -17,7 +18,8 @@ MIN_FAMILIES = 2
 ANOMALY_FAMILIES = {'geochemistry', 'magnetic', 'radiometry'}
 
 
-def find_prospects(observations, model, targets, mineral_catalog, geophysics, gamma_log, magnetic_log):
+def find_prospects(observations, model, targets, mineral_catalog, geophysics, gamma_log, magnetic_log, *, settings=None):
+    settings=load_settings(settings)
     campaign, tables = observations['campaign'], observations['tables']
     dims = model['dimensions']
     nx, ny = dims['width_cells'], dims['height_cells']
@@ -73,7 +75,8 @@ def find_prospects(observations, model, targets, mineral_catalog, geophysics, ga
             'observation_id':item['site_id'],'target_id':item['target_id'],
             'analyte':item['analyte'],'unit':item['unit'],'value':item['peak_result'],
             'threshold':item['threshold'],'anomaly_ratio':item['peak_result']/item['threshold'],
-            'qc_warning':bool(item.get('qc_warning_sample_ids'))})
+            'qc_warning':bool(item.get('qc_warning_sample_ids')),
+            'quality_factor':item.get('assessment',{}).get('assay_quality',1.) * (1-.15*bool(item.get('laboratory_alerts',{}).get('fail'))-.07*bool(item.get('laboratory_alerts',{}).get('warning')))})
 
     for row in geophysics.anomalies:
         method = row['method']
@@ -120,7 +123,7 @@ def find_prospects(observations, model, targets, mineral_catalog, geophysics, ga
         def compatible(i):
             return has_anomaly(i) and (rock in body_rocks or any(rock in set(m.get('host_rock_ids',[]))|{m.get('body_rock_id')} for m in matching_models(i)))
         add(row['x_m'],row['y_m'],outcrop_radius,{'family':'geology','method':'outcrop',
-            'observation_id':row['observation_id'],'rock_id':rock},accepts=compatible)
+            'observation_id':row['observation_id'],'rock_id':rock,'confidence':row.get('confidence')},accepts=compatible)
 
     # Structural measurements provide geological context near anomalous observations.
     # Multiple observations of the same structure remain one geological family.
@@ -132,7 +135,7 @@ def find_prospects(observations, model, targets, mineral_catalog, geophysics, ga
             continue
         x,y,_ = borehole_point(hole,measured)
         add(x,y,max(half_diagonal,step),{'family':'geology','method':'observed_'+feature,
-            'observation_id':row['observation_id'],'site_id':hole['hole_id'],'measured_distance_m':measured},accepts=has_anomaly)
+            'observation_id':row['observation_id'],'site_id':hole['hole_id'],'measured_distance_m':measured,'confidence':row.get('confidence')},accepts=has_anomaly)
 
     # Terrain is supporting context rather than a stand-alone mineral indicator.
     # Record compatible depressions only in the presence of matching surface geology
@@ -195,8 +198,33 @@ def find_prospects(observations, model, targets, mineral_catalog, geophysics, ga
                 return count
         return 0
 
+    def best_coincident_group(grouped):
+        options = {family:sorted(((prospect_component(row,step,settings),row) for row in rows),
+                                 key=lambda item:(-item[0],item[1]['observation_id']))
+                   for family,rows in grouped.items()}
+        families=sorted(options,key=lambda f:(-options[f][0][0],f))
+        best_score=-1.;best=[]
+        def search(index,chosen,score):
+            nonlocal best_score,best
+            upper=score+sum(options[f][0][0] for f in families[index:])
+            if upper<best_score or (upper==best_score and len(chosen)+len(families)-index<=len(best)):
+                return
+            if index==len(families):
+                if len(chosen)>=MIN_FAMILIES and (score>best_score or (score==best_score and len(chosen)>len(best))):
+                    best_score=score;best=chosen
+                return
+            for points,row in options[families[index]]:
+                if all(compatible_pair(row,prior) for _,prior in chosen):
+                    search(index+1,[*chosen,(points,row)],score+points)
+            search(index+1,chosen,score)
+        search(0,[],0.)
+        components=[{'family':row['family'],'method':row['method'],'observation_id':row['observation_id'],
+                     'points':round(points,5),'weight':settings['prospect_weights'][row['family']]}
+                    for points,row in best]
+        return prospect_assessment(components,max(0.,best_score),len(best))
+
     # A record can vote only if it actually corroborates a different family.
-    families, peak_by_cell, active_evidence = {}, {}, {}
+    families, peak_by_cell, active_evidence, assessments = {}, {}, {}, {}
     for i, rows in evidence.items():
         values = list(rows.values())
         active = [a for a in values if any(compatible_pair(a,b) for b in values)]
@@ -207,6 +235,7 @@ def find_prospects(observations, model, targets, mineral_catalog, geophysics, ga
         peak = coincident_count(groups)
         if peak>=MIN_FAMILIES:
             families[i], peak_by_cell[i], active_evidence[i] = set(groups), peak, active
+            assessments[i]=best_coincident_group(groups)
     eligible = set(families)
     # Preserve single-family anomalies in the existing recognition report; only
     # coincident independent families produce an actual prospective footprint.
@@ -233,17 +262,18 @@ def find_prospects(observations, model, targets, mineral_catalog, geophysics, ga
         all_families = sorted({r['family'] for r in ordered})
         peak = max(peak_by_cell[i] for i in cells)
         centroid = tuple(sum(center(i)[k] for i in cells)/len(cells) for k in range(2))
-        representative = min(cells,key=lambda i:(-peak_by_cell[i],math.dist(center(i),centroid),i))
+        representative = min(cells,key=lambda i:(-assessments[i]['score'],-peak_by_cell[i],math.dist(center(i),centroid),i))
         areas.append({'kind':'unconfirmed_prospect','center_xy_m':list(center(representative)),
             'surface_cells':sorted(cells),'footprint_area_m2':len(cells)*dx*dy,
             'bounds_xy_m':{'x':[min(i%nx for i in cells)*dx,(max(i%nx for i in cells)+1)*dx],
                            'y':[min(i//nx for i in cells)*dy,(max(i//nx for i in cells)+1)*dy]},
             'families':all_families,'max_coincident_families':peak,
             'methods':sorted({r['method'] for r in ordered}), 'observed_analytes':sorted({r['analyte'] for r in ordered if 'analyte' in r}),
-            'priority':'higher' if peak>=3 else 'candidate',
+            'priority':'higher' if assessments[representative]['score']>=settings['prospect_higher_priority_score'] else 'candidate',
+            'assessment':assessments[representative],
             'undrilled_surface_cell_count':sum(i not in drilled for i in cells),
             'evidence':ordered})
-    areas.sort(key=lambda a:(-a['max_coincident_families'],-len(a['surface_cells']),a['center_xy_m']))
+    areas.sort(key=lambda a:(-a['assessment']['score'],-a['max_coincident_families'],-len(a['surface_cells']),a['center_xy_m']))
     for index, area in enumerate(areas,1):
         area['prospect_id']=f'PROSPECT-{index:03d}'
     return areas

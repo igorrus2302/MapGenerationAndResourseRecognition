@@ -464,6 +464,10 @@ if (!observations) {
     const model = recognition.reconstructed_map;
     if (model) {
       assert.equal(get('reconstructedModel').classList.contains('hidden'), false);
+      assert.ok(nodes.has('currentQualityReport'));
+      assert.ok(nodes.has('seriesQualityReport'));
+      assert.ok(html.indexOf('id="reconstructionSvg"') < html.indexOf('id="recognitionQualityReports"'));
+      assert.ok(html.indexOf('id="recognitionQualityReports"') < html.indexOf('id="mineralsPanel"'));
       const svg = get('reconstructionSvg');
       const volume = svg.innerHTML;
       assert.ok(!volume.includes('NaN'));
@@ -533,11 +537,13 @@ if (!observations) {
         assert.match(svg.innerHTML,new RegExp('data-prospect="'+area.prospect_id+'" data-active="true"'));
         assert.equal(get('reconstructionProspectDetail').classList.contains('hidden'),false);
         assert.match(get('reconstructionProspectDetail').textContent,/глубина и запасы не определены/);
+        if(area.assessment){assert.match(get('prospectiveAreaList').innerHTML,/Вклад совпавших признаков/);assert.match(get('prospectiveAreaList').innerHTML,/data-assessment-index=/);assert.match(get('reconstructionProspectDetail').textContent,/индекс/);}
         proofFilter.value='all';proofFilter.fire('change');get('tab-minerals').click();
       }
       if (model.mineral_zones.length) {
         const zone = model.mineral_zones[0];
         assert.ok(get('mineralZoneList').innerHTML.includes(zone.zone_id));
+        if(zone.assessment){assert.match(get('mineralZoneList').innerHTML,/Индекс обоснованности/);assert.match(get('mineralZoneList').innerHTML,/Поддержка границ/);assert.match(get('mineralZoneList').innerHTML,/Вклад наблюдений в оценку/);assert.match(get('mineralZoneList').innerHTML,/data-assessment-index=/);}
         if (zone.resources) {
           assert.match(get('mineralZoneList').innerHTML, /Оценочный объём:/);
           assert.match(get('mineralZoneList').innerHTML, /Масса минерализованной породы:/);

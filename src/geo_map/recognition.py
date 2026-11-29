@@ -13,6 +13,7 @@ from tempfile import NamedTemporaryFile
 from typing import Any
 
 from .boreholes import point as borehole_point
+from .evidence_assessment import EvidenceAssessment, assay_summary, load_settings, duplicate_quality
 from .reconstruction import reconstruct_map
 from .prospectivity import find_prospects, MIN_FAMILIES
 from .recognition_geophysics import GEOPHYSICAL_SIGNALS, DownholeGammaEvidence, DownholeMagneticEvidence, GeophysicalEvidence
@@ -79,7 +80,8 @@ def _soil_anomalies(rows, duplicate_qc, counts):
                 anomalies.append({"kind": "soil_anomaly", "source": "soil", "site_id": row["sample_id"],
                                   "analyte": analyte, "unit": unit, "sample_ids": [row["sample_id"]],
                                   "center_xyz_m": [row["x_m"], row["y_m"], None],
-                                  "peak_result": row["result_value"], "threshold": max(threshold, 2 * row["detection_limit"])})
+                                  "peak_result": row["result_value"], "threshold": max(threshold, 2 * row["detection_limit"]),
+                                  "assay_evidence": assay_summary([row],duplicate_qc)})
     return backgrounds, anomalies
 
 
@@ -94,11 +96,13 @@ def _is_steep_fault(observation):
 
 def _geology_signals(rule, lithology, faults, structures, start, end):
     """Use the observed geology along this path, with distances in path metres."""
-    lengths = Counter()
+    lengths, quality_lengths = Counter(), Counter()
+    confidence_factors = {"high": 1., "medium": .85, "low": .5}
     for row in lithology:
         overlap = _interval_overlaps(row, start, end)
         if overlap:
             lengths[row["observed_rock_id"]] += overlap
+            quality_lengths[row["observed_rock_id"]] += overlap * confidence_factors.get(row.get("confidence"), .85)
     model = rule.get("geological_model", {})
     hosts = set(model.get("host_rock_ids", ()))
     host_length = sum(lengths[rock] for rock in hosts)
@@ -106,7 +110,12 @@ def _geology_signals(rule, lithology, faults, structures, start, end):
     if host_length >= (end - start) / 2:
         signals.append("host_rock")
 
-    details = {"observed_rock_ids": sorted(lengths), "host_fraction": round(host_length / (end - start), 6)}
+    relevant = hosts | ({model['body_rock_id']} if model.get('body_rock_id') else set())
+    length = end-start
+    details = {"observed_rock_ids": sorted(lengths), "host_fraction": round(host_length / length, 6),
+               "logged_fraction": round(min(1.,sum(lengths.values())/length),6),
+               "compatible_fraction": round(min(1.,sum(lengths[r] for r in relevant)/length),6),
+               "compatible_quality_fraction": round(min(1.,sum(quality_lengths[r] for r in relevant)/length),6)}
     control = model.get("control")
     if control == "fault":
         interval_ids = {row["observation_id"] for row in faults}
@@ -154,16 +163,25 @@ def _geology_signals(rule, lithology, faults, structures, start, end):
     elif control == "intrusive" and lengths[model["body_rock_id"]] > 0:
         signals.append("intrusive_rock")
         details["body_rock_id"] = model["body_rock_id"]
+    if "observed_fault" in signals:
+        details["structural_quality"] = max((confidence_factors.get(row.get("confidence"), .75)
+                                            for row in details.get("fault_observations",[])),default=.75)
+    elif "observed_contact" in signals:
+        details["structural_quality"] = max((confidence_factors.get(row.get("confidence"), .75)
+                                            for row in details.get("contacts",[])),default=.75)
+    elif "intrusive_rock" in signals:
+        details["structural_quality"] = quality_lengths[model["body_rock_id"]]/max(lengths[model["body_rock_id"]],1e-9)
     return signals, details
 
 
-def _core_property_evidence(rule, lithology, measurements, rocks, start, end):
+def _core_property_evidence(rule, lithology, measurements, rocks, start, end, quality_factors):
     """Compare whole-core composites with the logged mix of rocks and measurement errors."""
     model = rule.get("geological_model", {})
     relevant_rocks = set(model.get("host_rock_ids", ()))
     if model.get("body_rock_id"):
         relevant_rocks.add(model["body_rock_id"])
     compared_length = compatible_length = conflicting_length = 0.0
+    quality_compatible_length = quality_conflicting_length = 0.0
     checks = []
     first = bisect_right(measurements, start, key=lambda row: row["to_m"])
     stop = bisect_left(measurements, end, lo=first, key=lambda row: row["from_m"])
@@ -186,7 +204,9 @@ def _core_property_evidence(rule, lithology, measurements, rocks, start, end):
         if abs(sum(length for length, _ in parts) - sample_length) > INTERVAL_TOLERANCE_M:
             continue
 
-        check = {"measurement_id": row["measurement_id"], "from_m": sample_start, "to_m": sample_end}
+        quality=quality_factors.get(row.get("qc_flag"),quality_factors["not_checked"])
+        check = {"measurement_id": row["measurement_id"], "from_m": sample_start, "to_m": sample_end,
+                 "quality_factor": quality}
         compatible = True
         for field, error_field in CORE_PROPERTIES.items():
             bounds = [sum(length * rock[field][i] for length, rock in parts) / sample_length for i in (0, 1)]
@@ -200,15 +220,19 @@ def _core_property_evidence(rule, lithology, measurements, rocks, start, end):
         compared_length += covered
         if compatible:
             compatible_length += relevant_length
+            quality_compatible_length += relevant_length*quality
         else:
             conflicting_length += covered
+            quality_conflicting_length += covered*quality
         checks.append(check)
     if not checks:
         return None
     supported = compatible_length >= (end - start) / 2 and conflicting_length < (end - start) / 2
     return {"supports_target": supported, "evaluated_length_m": round(compared_length, 6),
             "compatible_relevant_length_m": round(compatible_length, 6),
-            "conflicting_length_m": round(conflicting_length, 6), "measurements": checks}
+            "conflicting_length_m": round(conflicting_length, 6),
+            "quality_compatible_length_m":round(quality_compatible_length,6),
+            "quality_conflicting_length_m":round(quality_conflicting_length,6), "measurements": checks}
 
 
 def _trench_point(trench, distance, sample):
@@ -219,7 +243,7 @@ def _trench_point(trench, distance, sample):
     return x, y, z
 
 
-def _path_targets(tables, rules, rocks, duplicate_qc, counts, source):
+def _path_targets(tables, rules, rocks, duplicate_qc, counts, source, quality_factors):
     if source == "borehole":
         site_field = "hole_id"
         paths, assays, logs = "borehole_collars", "borehole_assays", "borehole_lithology"
@@ -268,7 +292,7 @@ def _path_targets(tables, rules, rocks, duplicate_qc, counts, source):
             start, end = run[0]["from_m"], run[-1]["to_m"]
             logs = lithology[site_id]
             signals, geology = _geology_signals(rule, logs, intersections[site_id], structures[site_id], start, end)
-            core_evidence = _core_property_evidence(rule, logs, properties[site_id], rocks, start, end)
+            core_evidence = _core_property_evidence(rule, logs, properties[site_id], rocks, start, end, quality_factors)
             if core_evidence:
                 geology["core_properties"] = core_evidence
                 if core_evidence["supports_target"]:
@@ -290,14 +314,16 @@ def _path_targets(tables, rules, rocks, duplicate_qc, counts, source):
                    "start_xyz_m": list(start_point), "end_xyz_m": list(end_point),
                    "center_xyz_m": [(a + b) / 2 for a, b in zip(start_point, end_point)],
                    "peak_result": max(row["result_value"] for row in run), "threshold": threshold,
-                   "supporting_signals": signals, "geology": geology, **elevation}
+                   "supporting_signals": signals, "geology": geology,
+                   "assay_evidence": assay_summary(run,duplicate_qc), **elevation}
 
 
 def recognize_deposits(observations: dict[str, Any], mineral_catalog: dict[str, Any], *,
-                       rock_catalog: dict[str, Any] | None = None) -> dict[str, Any]:
+                       rock_catalog: dict[str, Any] | None = None, assessment_settings: dict | None = None) -> dict[str, Any]:
     """Find measured intervals and surface anomalies from a public campaign bundle."""
     if observations.get("data_kind") != "exploration_observations":
         raise ValueError("Для поиска нужен сводный пакет экспедиции observations.json")
+    settings = load_settings(assessment_settings)
     campaign, tables = observations["campaign"], observations["tables"]
     rocks = {rock["id"]: rock for rock in (rock_catalog or {}).get("rocks", ())}
     rules_by_id = {}
@@ -308,25 +334,19 @@ def recognize_deposits(observations: dict[str, Any], mineral_catalog: dict[str, 
             raise ValueError(f"{rule['id']}: поисковый порог должен быть положительным числом")
         rules[rule["mineral"], rule["grade"]["unit"]].append(rule)
         rules_by_id[rule["id"]] = rule
-    duplicate_qc, lab_alerts = {}, defaultdict(Counter)
+    duplicate_qc = duplicate_quality(tables.get("quality_control", ()))
+    lab_alerts=defaultdict(Counter)
     for row in tables.get("quality_control", ()):
-        flag = row["qc_flag"]
-        if flag not in ("warning", "fail"):
-            continue
-        key = _analyte_key(row)
-        if row["qc_type"] == "duplicate":
-            parent = row["parent_sample_id"], *key
-            if duplicate_qc.get(parent) != "fail":
-                duplicate_qc[parent] = flag
-        else:
-            lab_alerts[key][flag] += 1
+        flag=row["qc_flag"]
+        if flag in ("warning", "fail") and row["qc_type"] != "duplicate":
+            lab_alerts[_analyte_key(row)][flag] += 1
 
     counts = {source: Counter() for source in ("borehole", "trench", "soil")}
     soil_rows = tables.get("surface_geochemistry", [])
     backgrounds, soil = _soil_anomalies(soil_rows, duplicate_qc, counts["soil"])
     targets = list(soil)
     for source in ("borehole", "trench"):
-        targets.extend(_path_targets(tables, rules, rocks, duplicate_qc, counts[source], source))
+        targets.extend(_path_targets(tables, rules, rocks, duplicate_qc, counts[source], source, settings["quality_factors"]))
     terrain = TerrainEvidence(observations)
     geophysics = GeophysicalEvidence(observations)
     gamma_log = DownholeGammaEvidence(observations)
@@ -340,6 +360,7 @@ def recognize_deposits(observations: dict[str, Any], mineral_catalog: dict[str, 
         x, y, _ = target["center_xyz_m"]
         soil_grid[_analyte_key(target), math.floor(x / radius), math.floor(y / radius)].append(target)
 
+    assessor = EvidenceAssessment(observations, rules_by_id, settings, duplicate_qc, radius, geophysics.radii_m)
     for target in targets:
         key = _analyte_key(target)
         x, y, _ = target["center_xyz_m"]
@@ -353,38 +374,39 @@ def recognize_deposits(observations: dict[str, Any], mineral_catalog: dict[str, 
             if distance <= radius:
                 signals.append("nearby_soil_anomaly")
                 target["nearby_soil"] = {"sample_id": nearest["site_id"], "distance_xy_m": round(distance, 3)}
-        target["qc_warning_sample_ids"] = [sample for sample in target["sample_ids"]
-                                          if duplicate_qc.get((sample, *key)) == "warning"]
+        target["qc_warning_sample_ids"] = target["assay_evidence"]["warning_sample_ids"]
         target["laboratory_alerts"] = dict(lab_alerts.get(key, {}))
         terrain.annotate(target, rules_by_id.get(target.get("mineral_id")))
         geophysics.annotate(target)
         gamma_log.annotate(target)
         magnetic_log.annotate(target)
+        target["assessment"] = assessor.assess(target)
 
     def target_order(item):
-        signals = set(item["supporting_signals"])
-        additional = int(bool(signals & TERRAIN_SIGNALS)) + int(bool(signals & GEOPHYSICAL_SIGNALS))
-        return (item["kind"] == "soil_anomaly", -len(signals - TERRAIN_SIGNALS - GEOPHYSICAL_SIGNALS),
-                -additional, -item["peak_result"] / item["threshold"],
+        return (item["kind"] == "soil_anomaly", -item["assessment"]["score"],
+                -item["peak_result"] / item["threshold"],
                 item["analyte"], item["site_id"], item.get("from_m", 0))
 
     targets.sort(key=target_order)
     for index, target in enumerate(targets, 1):
         target["target_id"] = f"TARGET-{index:04d}"
-    reconstructed = reconstruct_map(observations, targets, mineral_catalog, rock_catalog=rock_catalog)
-    prospects = find_prospects(observations, reconstructed, targets, mineral_catalog, geophysics, gamma_log, magnetic_log)
-    reconstructed['schema_version'] = '1.4'
+    reconstructed = reconstruct_map(observations, targets, mineral_catalog, rock_catalog=rock_catalog, assessment_settings=settings)
+    prospects = find_prospects(observations, reconstructed, targets, mineral_catalog, geophysics, gamma_log, magnetic_log, settings=settings)
+    reconstructed['schema_version'] = '1.5'
+    reconstructed['parameters']['evidence_assessment'] = settings
     reconstructed['prospective_areas'] = prospects
     reconstructed['parameters']['prospectivity'] = {'minimum_independent_families': MIN_FAMILIES,
         'spatial_reference': 'horizontal_projection_only', 'excluded': 'reconstructed_ore_columns'}
     reconstructed['summary']['prospective_area_count'] = len(prospects)
     reconstructed['summary']['prospective_surface_cell_count'] = sum(len(a['surface_cells']) for a in prospects)
     return {
-        "data_kind": "exploration_recognition", "schema_version": "1.6", "campaign": campaign,
+        "data_kind": "exploration_recognition", "schema_version": "1.7", "campaign": campaign,
+        "assessment_settings": settings,
         "reconstructed_map": reconstructed,
         "vertical_reference": "depth_positive_down_from_surface", "targets": targets,
         "summary": {"mineralized_intervals": len(targets) - len(soil), "soil_anomalies": len(soil),
                     "prospective_area_count": len(prospects),
+                    "forecast_eligible_targets": sum(t["assessment"]["forecast_allowed"] for t in targets),
                     "targets_with_terrain_context": sum("terrain_context" in item for item in targets),
                     "targets_supported_by_terrain": sum(not TERRAIN_SIGNALS.isdisjoint(item["supporting_signals"]) for item in targets),
                     "geophysical_anomaly_count": len(geophysics.anomalies),
