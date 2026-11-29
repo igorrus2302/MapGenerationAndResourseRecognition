@@ -11,6 +11,7 @@ assert.match(html, /<header>\s*<h1>Геологическая разведка<\
 assert.doesNotMatch(html, /\bheaderStats\b|class="brand-mark"/);
 // The atlas theme preserves the five-step workspace.
 const style = html.match(/<style>([\s\S]*?)<\/style>/)[1];
+assert.match(style, /#mineralResultsMetrics\s*\{[^}]*grid-template-columns:\s*repeat\(3, minmax\(0, 1fr\)\)/);
 assert.match(style, /\.workspace-tabs\s*\{[^}]*grid-template-columns:\s*repeat\(5, minmax\(0, 1fr\)\)/);
 assert.match(style, /\.workspace-tab\[aria-selected="true"\]\s*\{[^}]*border-top-color:\s*var\(--highlight\)/);
 assert.match(style, /\.workspace-page\s*\{[^}]*overflow:\s*auto/);
@@ -78,6 +79,13 @@ assert.deepEqual(all.filter(node => node.classList.contains('workspace-tab')).ma
   ['truth', 'preliminary', 'expedition', 'recognized', 'minerals']);
 assert.equal(nodes.has('tab-similarity'), false);
 assert.equal(nodes.has('similarityPanel'), false);
+assert.equal(nodes.has('mineralAnomaliesSummary'), false);
+assert.equal(nodes.has('mineralAnomalyList'), false);
+assert.equal(nodes.has('mineralDepositEstimates'), false);
+assert.match(html, /<h3>Перспективные участки без прямого подтверждения<\/h3>\s*<div class="table-scroll">/);
+assert.match(html, /<h3>Выделенные рудные зоны<\/h3><select[^>]*>[\s\S]*?<\/select><\/div>\s*<div id="mineralZoneList"/);
+assert.doesNotMatch(html, /<h3[^>]*>Оценка объёма и массы залежей<\/h3>/);
+assert.doesNotMatch(html, /<h3[^>]*>Отдельные аномалии<\/h3>/);
 function clickMapPoint(map, attribute, identifier) {
   get(map).fire('click', {target: {closest: selector => selector === `[data-${attribute}]` ? {dataset: {[attribute]: identifier}} : null}});
 }
@@ -465,7 +473,12 @@ if (!observations) {
     if (model) {
       assert.equal(get('reconstructedModel').classList.contains('hidden'), false);
       assert.ok(nodes.has('currentQualityReport'));
-      assert.ok(nodes.has('seriesQualityReport'));
+      assert.equal(nodes.has('seriesQualityReport'), false);
+      assert.doesNotMatch(html, /<summary>Оценка (?:объёма и массы по ископаемым|перспективных участков)<\/summary>/);
+      assert.doesNotMatch(html, /<h2>Серия экспериментов<\/h2>/);
+      assert.equal((html.match(/data-quality-metric=/g)||[]).length,4);
+      assert.equal((html.match(/download="quality_report_current.md"/g)||[]).length,1);
+      assert.doesNotMatch(html, /download="quality_report_series.md"/);
       assert.ok(html.indexOf('id="reconstructionSvg"') < html.indexOf('id="recognitionQualityReports"'));
       assert.ok(html.indexOf('id="recognitionQualityReports"') < html.indexOf('id="mineralsPanel"'));
       const svg = get('reconstructionSvg');
@@ -528,7 +541,19 @@ if (!observations) {
       get('tab-minerals').click();
       assert.equal(location.hash, '#minerals');
       assert.equal(get('mineralsContent').classList.contains('hidden'), false);
+      const mineralMetrics = [...get('mineralResultsMetrics').innerHTML.matchAll(/<div class="metric-card"><strong>(.*?)<\/strong><span>(.*?)<\/span><\/div>/g)].map(match => match.slice(1));
+      assert.deepEqual(mineralMetrics, [
+        [String(model.summary.mineral_types), 'видов ископаемых'],
+        [String(model.summary.estimated_deposit_count ?? model.summary.mineral_zone_count), 'предполагаемых залежей'],
+        [String(prospects.length), 'перспективных участков'],
+      ]);
       assert.equal((get('prospectiveAreaList').innerHTML.match(/data-prospect-row=/g)||[]).length,prospects.length);
+      const prospectHeader = html.match(/<thead><tr>((?:(?!<\/thead>)[\s\S])*?)<\/tr><\/thead><tbody id="prospectiveAreaList">/)[1];
+      assert.deepEqual([...prospectHeader.matchAll(/<th>(.*?)<\/th>/g)].map(match=>match[1]), ['Участок','X / Y, м','Совпавшие семейства / индекс','Площадь проекции, м²','Наблюдения']);
+      for(const row of get('prospectiveAreaList').innerHTML.matchAll(/<tr data-prospect-row="[^"]+">([\s\S]*?)<\/tr>/g)){
+        assert.equal((row[1].match(/<td>/g)||[]).length,5);
+      }
+      if(!prospects.length) assert.match(get('prospectiveAreaList').innerHTML, /colspan="5"/);
       if(prospects.length){
         const area=prospects[0];
         get('prospectiveAreaList').fire('click',{target:{closest:selector=>selector==='[data-show-prospect]'?{dataset:{showProspect:area.prospect_id}}:null}});
@@ -543,37 +568,43 @@ if (!observations) {
       if (model.mineral_zones.length) {
         const zone = model.mineral_zones[0];
         assert.ok(get('mineralZoneList').innerHTML.includes(zone.zone_id));
+        const zoneCards = [...get('mineralZoneList').innerHTML.matchAll(/<article class="zone-card"[^>]*>([\s\S]*?)<\/article>/g)].map(match=>match[1]);
+        assert.equal(zoneCards.length, model.mineral_zones.length);
+        for (const card of zoneCards) {
+          const detailStart = card.indexOf('<details class="zone-details"><summary>Подробности расчёта и наблюдений</summary>');
+          assert.ok(detailStart > 0, 'Technical details must be collapsed by default');
+          const overview = card.slice(0,detailStart);
+          const details = card.slice(detailStart);
+          assert.match(overview, /data-zone="[^"]+">Показать на карте/);
+          assert.doesNotMatch(overview, /Ячейки:|Пиковое измеренное содержание:|Границы сеточной зоны:|Измеренные интервалы:|data-resource-scenario=|Вклад наблюдений в оценку/);
+          assert.match(details, /Границы сеточной зоны:/);
+          assert.match(details, /Измеренные интервалы:/);
+          if(overview.includes('class="zone-summary"')){
+            assert.deepEqual([...overview.matchAll(/<dt>(.*?)<\/dt>/g)].map(match=>match[1]), ['Оценочный объём','Масса минерализованной породы','Масса компонента']);
+          }
+        }
         if(zone.assessment){assert.match(get('mineralZoneList').innerHTML,/Индекс обоснованности/);assert.match(get('mineralZoneList').innerHTML,/Поддержка границ/);assert.match(get('mineralZoneList').innerHTML,/Вклад наблюдений в оценку/);assert.match(get('mineralZoneList').innerHTML,/data-assessment-index=/);}
         if (zone.resources) {
-          assert.match(get('mineralZoneList').innerHTML, /Оценочный объём:/);
-          assert.match(get('mineralZoneList').innerHTML, /Масса минерализованной породы:/);
-          assert.match(get('mineralZoneList').innerHTML, /Масса компонента:/);
+          assert.match(get('mineralZoneList').innerHTML, /Оценочный объём/);
+          assert.match(get('mineralZoneList').innerHTML, /Масса минерализованной породы/);
+          assert.match(get('mineralZoneList').innerHTML, /Масса компонента/);
         }
-        const depositRows = get('mineralDepositEstimates').innerHTML;
-        assert.equal((depositRows.match(/data-mineral-estimate=/g) || []).length, model.summary.mineral_types);
         if((model.mineral_deposit_estimates||[]).some(e=>e.resources?.scenarios)){
-          assert.equal(get('resourceScenarioPanel').classList.contains('hidden'),false);
-          assert.match(get('mineralResourceScenarios').innerHTML,/data-resource-scenario="lower"/);
-          assert.match(get('mineralResourceScenarios').innerHTML,/data-resource-scenario="base"/);
-          assert.match(get('mineralResourceScenarios').innerHTML,/data-resource-scenario="upper"/);
+          assert.equal(nodes.has('resourceScenarioPanel'),false);
+          assert.equal(nodes.has('mineralResourceScenarios'),false);
+          assert.match(get('mineralZoneList').innerHTML,/data-resource-scenario="lower"/);
+          assert.match(get('mineralZoneList').innerHTML,/data-resource-scenario="base"/);
+          assert.match(get('mineralZoneList').innerHTML,/data-resource-scenario="upper"/);
           assert.match(get('mineralZoneList').innerHTML,/Полный объём блоков/);
           assert.match(get('reconstructionSvg').innerHTML,/заполнение/);
         }
         for (const estimate of model.mineral_deposit_estimates || []) {
           const expectedCount = model.mineral_zones.filter(z => z.mineral_id === estimate.mineral_id).length;
           assert.equal(estimate.estimated_deposit_count, expectedCount);
-          assert.ok(depositRows.includes('data-mineral-estimate="' + estimate.mineral_id + '"'));
-          assert.ok(depositRows.includes('class="deposit-count">' + expectedCount.toLocaleString('ru-RU') + '</td>'));
-          if (estimate.resources) {
-            const q = value => value == null ? 'н/д' : value.toLocaleString('ru-RU', {maximumFractionDigits: 2});
-            assert.ok(depositRows.includes('data-resource-volume>' + q(estimate.resources.volume_m3) + '</td>'));
-            assert.ok(depositRows.includes('data-resource-ore-mass>' + q(estimate.resources.ore_mass_t) + '</td>'));
-            assert.match(depositRows, /data-resource-component-mass>/);
-          }
+          assert.ok(get('mineralResultsFilter').innerHTML.includes('value="'+estimate.mineral_id+'"'));
         }
-        get('mineralDepositEstimates').fire('click', {
-          target: {closest: selector => selector === '[data-deposit-mineral]' ? {dataset: {depositMineral: zone.mineral_id}} : null},
-        });
+        get('mineralResultsFilter').value = zone.mineral_id;
+        get('mineralResultsFilter').fire('change');
         assert.equal(get('mineralResultsFilter').value, zone.mineral_id);
         assert.equal((get('mineralZoneList').innerHTML.match(/class="zone-card"/g) || []).length, model.mineral_zones.filter(z => z.mineral_id === zone.mineral_id).length);
         clickMapPoint('mineralZoneList', 'zone', zone.zone_id);
@@ -584,7 +615,6 @@ if (!observations) {
         assert.ok(get('reconstructionSvg').innerHTML.includes(zone.zone_id));
       } else {
         assert.match(get('mineralZoneList').innerHTML, /Нет выделенных зон/);
-        assert.match(get('mineralDepositEstimates').innerHTML, /Залежи по имеющимся наблюдениям не выделены/);
         get('tab-recognized').click();
       }
       assert.equal(location.hash, '#recognized');

@@ -922,7 +922,7 @@ def build_viewer(data: dict[str, Any], path: str | Path, *, observations: dict[s
                  observation_seed: int | None = None, collect_endpoint: str | None = None,
                  preliminary_collected: bool = False, expedition_endpoint: str | None = None,
                  expedition_collected: bool | None = None,
-                 mineral_catalog: dict[str, Any] | None = None, series_report_path: str | Path | None = None) -> Path:
+                 mineral_catalog: dict[str, Any] | None = None) -> Path:
     """Create an offline workspace for truth, surveys, fieldwork, recognition and comparison."""
     output_path = Path(path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -973,7 +973,7 @@ def build_viewer(data: dict[str, Any], path: str | Path, *, observations: dict[s
     workbook = Path(__file__).resolve().parents[2] / "templates/observations/manual/manual_observations.xlsx"
     template_bytes = base64.b64encode(workbook.read_bytes()).decode("ascii") if workbook.is_file() else ""
     quality_reports = render_quality_reports(data, recognition, mineral_catalog=mineral_catalog,
-                                             observation_seed=observation_seed, series_report_path=series_report_path)
+                                             observation_seed=observation_seed)
     data_replacements = {"__QUALITY_REPORTS_HTML__": quality_reports, "__OBSERVATION_DATA__": public_observations, "__RECOGNITION_DATA__": public_recognition,
                          "__OBSERVATION_IMPORT_ROCKS__": embedded_rocks,
                          "__OBSERVATION_IMPORT_XLSX__": json.dumps(template_bytes),

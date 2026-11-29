@@ -10,11 +10,7 @@ RECONSTRUCTION_STYLES = r'''
     .evaluation-download { display:inline-block; padding:7px 10px; border:1px solid var(--line); background:var(--surface); color:var(--ink); text-decoration:none; font-size:12px; }
     .evaluation-download:hover { border-color:var(--highlight); }
     .evaluation-metrics { margin:14px 0; }
-    .evaluation-details { margin-top:12px; padding-top:10px; border-top:1px solid var(--line); }
-    .evaluation-details summary { cursor:pointer; font-weight:650; color:var(--ink); padding:3px 0 8px; }
-    .evaluation-details h4 { margin:12px 0 6px; font-size:13px; }
     .evaluation-table td { white-space:normal; }
-    .evaluation-note { margin:10px 0; color:var(--muted); font-size:12px; }
 
     .reconstruction-controls { display:flex; flex-wrap:wrap; gap:12px; align-items:end; margin:12px 0; }
     .reconstruction-controls label { flex:1 1 135px; min-width:0; max-width:420px; margin:0; }
@@ -39,14 +35,26 @@ RECONSTRUCTION_STYLES = r'''
     .prospect-observations ul { margin:7px 0; padding-left:18px; max-height:180px; overflow:auto; }
     .reconstruction-legend span { display:inline-flex; align-items:center; gap:5px; }
     .reconstruction-legend i { width:13px; height:13px; display:inline-block; border:1px solid var(--line); }
-    .deposit-count-panel { margin-bottom:18px; }
-    .deposit-count-panel td { vertical-align:middle; }
-    .deposit-count-panel .deposit-count { font-size:18px; font-weight:650; color:var(--ink); }
-    .deposit-count-panel .deposit-mineral { display:inline-flex; align-items:center; gap:8px; }
-    .deposit-count-panel .deposit-mineral i { width:12px; height:12px; display:inline-block; flex-shrink:0; }
-    .deposit-count-panel button { width:auto; padding:5px 9px; }
+    #mineralResultsMetrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    @media (max-width: 520px) {
+      #mineralResultsMetrics { grid-template-columns: minmax(0, 1fr); }
+    }
     .zone-card { border-top:1px solid var(--line); border-left:3px solid var(--zone-color); padding:15px 17px; margin-bottom:12px; background:var(--paper); overflow-wrap:anywhere; }
-    .zone-card h3 { margin-bottom:5px; }
+    .zone-card h3 { margin:0 0 5px; }
+    .zone-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px 18px; }
+    .zone-heading > div:first-child { flex:1 1 260px; min-width:0; }
+    .zone-confidence { display:flex; flex-direction:column; align-items:flex-start; gap:4px; }
+    .zone-summary { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:14px 0 12px; }
+    .zone-summary > div { min-width:0; padding:10px 12px; background:var(--surface); border:1px solid var(--line); }
+    .zone-summary dt { color:var(--muted); font-size:12px; }
+    .zone-summary dd { margin:5px 0 0; color:var(--ink); font-size:16px; font-weight:650; font-variant-numeric:tabular-nums; }
+    .zone-details { margin-top:12px; padding-top:10px; border-top:1px solid var(--line); font-size:13px; }
+    .zone-details > summary { cursor:pointer; color:var(--ink); font-weight:600; }
+    .zone-details > summary:hover { color:var(--accent); }
+    .zone-details-content { padding-top:5px; }
+    @media (max-width: 680px) {
+      .zone-summary { grid-template-columns:minmax(0,1fr); gap:6px; }
+    }
     .zone-card p { margin:8px 0; font-size:13px; line-height:1.6; }
     .zone-card button { width:auto; }
     .zone-tag { display:inline-block; padding:3px 7px; background:var(--surface-muted); color:var(--ink); font-size:11px; margin:2px 4px 2px 0; }
@@ -87,32 +95,13 @@ MINERALS_PANEL = r'''
       <div class="expedition-heading"><div><h2>Найденные ископаемые</h2></div>
       </div>
       <div id="mineralResultsMetrics" class="metric-grid"></div>
-      <div class="panel-card deposit-count-panel">
-        <h3>Оценка объёма и массы залежей</h3>
-        <div class="table-scroll">
-          <table class="observation-table">
-            <thead><tr><th>Полезное ископаемое</th><th>Зоны, шт.</th><th>Базовый объём, м³</th><th>Из него прогноз, м³</th><th>Базовая масса породы, т</th><th>Модельное содержание</th><th>Масса компонента</th><th>Рудные зоны</th></tr></thead>
-            <tbody id="mineralDepositEstimates"></tbody>
-          </table>
-        </div>
-        <div id="resourceScenarioPanel" class="hidden" style="margin-top:18px">
-          <h3>Сценарные оценки ресурсов</h3>
-          <div class="table-scroll"><table class="observation-table"><thead><tr><th>Полезное ископаемое</th><th>Сценарий</th><th>Объём, м³</th><th>Заполнение блоков</th><th>Масса породы, т</th><th>Масса компонента</th></tr></thead><tbody id="mineralResourceScenarios"></tbody></table></div>
-          <p class="muted">Нижняя, базовая и верхняя оценки — сценарии модели, а не доказанные запасы или доверительный интервал.</p>
-        </div>
-      </div>
       <div class="panel-card">
         <div class="profile-heading"><h3>Выделенные рудные зоны</h3><select id="mineralResultsFilter" aria-label="Фильтр ископаемых"><option value="">Все ископаемые</option></select></div>
-        <p class="muted">Индекс обоснованности и полнота применимых методов — расчётные баллы, не вероятности. Поддержка границ учитывает независимые участки и долю непосредственно опробованных ячеек.</p>
         <div id="mineralZoneList" style="margin-top:14px"></div>
       </div>
       <div class="panel-card" style="margin-top:18px">
         <h3>Перспективные участки без прямого подтверждения</h3>
-        <p class="muted">Участки выделены по совпадению разных семейств признаков. Границы — только горизонтальная область наблюдений, а не контур залежи. Вид ископаемого, глубина, объём и масса не установлены.</p>
-        <div class="table-scroll"><table class="observation-table"><thead><tr><th>Участок</th><th>X / Y, м</th><th>Совпавшие семейства / индекс</th><th>Площадь проекции, м²</th><th>Ячейки без траектории скважины</th><th>Наблюдения</th></tr></thead><tbody id="prospectiveAreaList"></tbody></table></div>
-        <h3 style="margin-top:18px">Отдельные аномалии</h3>
-        <div id="mineralAnomaliesSummary" class="selection-detail"></div>
-        <div class="table-scroll"><table class="observation-table"><thead><tr><th>Проба</th><th>Компонент</th><th>X / Y, м</th><th>Результат / порог</th></tr></thead><tbody id="mineralAnomalyList"></tbody></table></div>
+        <div class="table-scroll"><table class="observation-table"><thead><tr><th>Участок</th><th>X / Y, м</th><th>Совпавшие семейства / индекс</th><th>Площадь проекции, м²</th><th>Наблюдения</th></tr></thead><tbody id="prospectiveAreaList"></tbody></table></div>
       </div>
     </div>
   </section>
@@ -154,7 +143,8 @@ RECONSTRUCTION_SCRIPT = r'''
         }
         function zoneAssessment(z){
           const a=z.assessment;if(!a)return '';
-          return '<p><strong>Индекс обоснованности:</strong> '+scoreBadge(a)+'<br><strong>Наличие:</strong> '+scoreText({score:a.occurrence_score})+' · <strong>Поддержка границ:</strong> '+scoreText({score:a.spatial_score})+' · <strong>Полнота методов:</strong> '+scoreText({score:a.coverage_score})+'<br>Независимых участков: '+fmt(a.independent_sites)+' · Смешанных ячеек с положительными и отрицательными пробами: '+fmt(a.mixed_sample_cells)+'</p>'+
+          return '<p><strong>Наличие:</strong> '+scoreText({score:a.occurrence_score})+' · <strong>Поддержка границ:</strong> '+scoreText({score:a.spatial_score})+' · <strong>Полнота методов:</strong> '+scoreText({score:a.coverage_score})+'<br>Независимых участков: '+fmt(a.independent_sites)+' · Смешанных ячеек с положительными и отрицательными пробами: '+fmt(a.mixed_sample_cells)+'</p>'+
+            '<p class="muted">Индекс обоснованности — расчётный балл, а не вероятность. Поддержка границ учитывает независимые участки и долю непосредственно опробованных ячеек.</p>'+
             (a.conflict_kinds.length?'<p>Ограничения: '+a.conflict_kinds.map(k=>escape(assessmentConflicts[k]??k)).join(' · ')+'</p>':'')+
             '<details class="evidence-breakdown"><summary>Вклад наблюдений в оценку</summary>'+(z.measured_intervals||[]).map(intervalAssessment).join('')+'</details>';
         }
@@ -162,11 +152,17 @@ RECONSTRUCTION_SCRIPT = r'''
         const scenarioNames={lower:'Нижняя',base:'Базовая',upper:'Верхняя'};
         const fractionText = value => value==null?'н/д':fmt(value*100)+'%';
         const scenarioRows = (r, prefix='') => Object.entries(r?.scenarios??{}).map(([key,v])=>'<tr data-resource-scenario="'+escape(key)+'">'+prefix+'<td>'+escape(scenarioNames[key]??key)+'</td><td>'+quantity(v.volume_m3)+'</td><td>'+fractionText(r.block_volume_m3>0?v.volume_m3/r.block_volume_m3:0)+'</td><td>'+quantity(v.ore_mass_t)+'</td><td>'+componentMass(v.component_mass_t)+'</td></tr>').join('');
+        const resourceSummary = resources => {
+          if(!resources)return '<p class="muted">Оценка объёма и массы недоступна.</p>';
+          const metric = (label,value) => '<div><dt>'+label+'</dt><dd>'+value+'</dd></div>';
+          return '<dl class="zone-summary">'+
+            metric('Оценочный объём',quantity(resources.volume_m3)+(resources.volume_m3==null?'':' м³'))+
+            metric('Масса минерализованной породы',quantity(resources.ore_mass_t)+(resources.ore_mass_t==null?'':' т'))+
+            metric('Масса компонента',componentMass(resources.component_mass_t))+'</dl>';
+        };
         const resourceDetails = resources => {
           if(!resources)return '<p class="muted">Для оценки массы пересчитайте распознавание.</p>';
-          return '<p><strong>Оценочный объём:</strong> '+quantity(resources.volume_m3)+' м³'+
-            ' · <strong>Масса минерализованной породы:</strong> '+quantity(resources.ore_mass_t)+(resources.ore_mass_t==null?'':' т')+
-            '<br><strong>Модельное среднее содержание:</strong> '+gradeText(resources)+' · <strong>Масса компонента:</strong> '+componentMass(resources.component_mass_t)+
+          return '<p><strong>Модельное среднее содержание:</strong> '+gradeText(resources)+
             '<br><strong>Средняя плотность:</strong> '+quantity(resources.density_t_m3)+(resources.density_t_m3==null?'':' т/м³')+
             ' ('+escape(densitySource[resources.density_source]||'нет данных')+')'+
             '<br><strong>Объём по пересечённым пробами ячейкам:</strong> '+quantity(resources.observed_cells_volume_m3)+' м³ · <strong>Объём интерполированных ячеек:</strong> '+quantity(resources.interpolated_cells_volume_m3)+' м³ · <strong>Объём гипотезы формы:</strong> '+quantity(resources.forecast_cells_volume_m3??0)+' м³</p>'+ (resources.scenarios?'<p><strong>Полный объём блоков:</strong> '+quantity(resources.block_volume_m3)+' м³ · <strong>Базовое заполнение:</strong> '+fractionText(resources.fill_fraction)+' · <strong>Покрытие данными плотности:</strong> '+fractionText(resources.density_coverage_fraction)+'</p><div class="table-scroll"><table class="observation-table"><thead><tr><th>Сценарий</th><th>Объём, м³</th><th>Заполнение</th><th>Масса породы, т</th><th>Масса компонента</th></tr></thead><tbody>'+scenarioRows(resources)+'</tbody></table></div>':'');
@@ -182,27 +178,14 @@ RECONSTRUCTION_SCRIPT = r'''
         // Older exports without the summary can derive the same counts from their zones.
         const deposits = model.mineral_deposit_estimates ?? minerals.map(mineral => {
           const group = zones.filter(zone => zone.mineral_id === mineral.mineral_id);
-          const multiSite = group.filter(zone => zone.sites.length >= 2).length;
-          return {mineral_id:mineral.mineral_id, name:mineral.name, analyte:mineral.analyte, color:mineral.color,
-                  estimated_deposit_count:group.length, multi_site_zone_count:multiSite,
-                  single_site_zone_count:group.length-multiSite, zone_ids:group.map(zone => zone.zone_id),
-                  resources:{volume_m3:group.reduce((sum,zone)=>sum+zone.cells.length*dx*dy*dz,0)}};
+          return {mineral_id:mineral.mineral_id, name:mineral.name, estimated_deposit_count:group.length};
         });
         const mineralOptions = '<option value="">Все ископаемые</option>' + minerals.map(z => '<option value="'+escape(z.mineral_id)+'">'+escape(z.name)+'</option>').join('');
         const filter = element('reconstructionMineral'), resultsFilter = element('mineralResultsFilter'), evidenceFilter = element('reconstructionEvidence');
         filter.innerHTML = mineralOptions;
         resultsFilter.innerHTML = '<option value="">Все ископаемые</option>' + deposits.map(z => '<option value="'+escape(z.mineral_id)+'">'+escape(z.name)+' · залежей: '+z.estimated_deposit_count+'</option>').join('');
-        element('mineralDepositEstimates').innerHTML = deposits.length ? deposits.map(z =>
-          '<tr data-mineral-estimate="'+escape(z.mineral_id)+'"><td><span class="deposit-mineral"><i style="background:'+escape(z.color)+'"></i>'+escape(z.name)+' · '+escape(z.analyte)+'</span></td>'+
-          '<td class="deposit-count">'+fmt(z.estimated_deposit_count)+'</td><td data-resource-volume>'+quantity(z.resources?.volume_m3)+'</td>'+
-          '<td data-resource-forecast-volume>'+quantity(z.resources?.forecast_cells_volume_m3??0)+'</td><td data-resource-ore-mass>'+quantity(z.resources?.ore_mass_t)+'</td><td>'+gradeText(z.resources)+'</td><td data-resource-component-mass>'+componentMass(z.resources?.component_mass_t)+'</td>'+
-          '<td><button type="button" data-deposit-mineral="'+escape(z.mineral_id)+'">Показать зоны</button></td></tr>'
-        ).join('') : '<tr><td colspan="8">Залежи по имеющимся наблюдениям не выделены.</td></tr>';
-        const scenarioDeposits=deposits.filter(z=>z.resources?.scenarios);
-        element('resourceScenarioPanel').classList.toggle('hidden',!scenarioDeposits.length);
-        element('mineralResourceScenarios').innerHTML=scenarioDeposits.map(z=>scenarioRows(z.resources,'<td>'+escape(z.name)+'</td>')).join('');
         const cards = values => values.map(([v,l]) => '<div class="metric-card"><strong>'+escape(v)+'</strong><span>'+escape(l)+'</span></div>').join('');
-        element('mineralResultsMetrics').innerHTML = cards([[s.mineral_types,'видов ископаемых'],[s.estimated_deposit_count ?? s.mineral_zone_count,'предполагаемых залежей'],[s.observed_mineral_cells,'ячеек с положительными пробами'],[s.interpolated_mineral_cells,'интерполированных ячеек'],[s.forecast_mineral_cells??0,'предполагаемых ячеек'],[prospects.length,'перспективных участков']]);
+        element('mineralResultsMetrics').innerHTML = cards([[s.mineral_types,'видов ископаемых'],[s.estimated_deposit_count ?? s.mineral_zone_count,'предполагаемых залежей'],[prospects.length,'перспективных участков']]);
         const svg = element('reconstructionSvg');
         const supportLabels = {'-1':'Выше оценённой поверхности','0':'Нет данных','1':'Интерполировано','2':'Пересекает наблюдение'};
         let selectedVoxel = null, selectedProspect = null;
@@ -339,16 +322,22 @@ RECONSTRUCTION_SCRIPT = r'''
           const list=zones.filter(z=>!resultsFilter.value||z.mineral_id===resultsFilter.value).sort((a,b)=>(b.assessment?.score??0)-(a.assessment?.score??0));
           element('mineralZoneList').innerHTML=list.length?list.map(z=>{
             const b=z.bounds_m;
-            return '<article class="zone-card" style="--zone-color:'+escape(z.color)+'"><h3>'+escape(z.name)+' · '+escape(z.analyte)+'</h3><div class="muted">'+escape(z.zone_id)+' · '+escape(z.sites.join(', '))+'</div>'+zoneAssessment(z)+'<p><strong>Пиковое измеренное содержание:</strong> '+fmt(z.peak_measured_grade)+' '+escape(z.unit)+' (порог '+fmt(z.threshold)+')<br><strong>Пробы:</strong> '+z.sample_count+' · <strong>Ячейки:</strong> '+z.observed_cell_count+' по наблюдениям, '+z.interpolated_cell_count+' по интерполяции, '+(z.forecast_cell_count??0)+' по гипотезе формы<br><strong>Границы сеточной зоны:</strong> X '+b.x.map(fmt).join('–')+' м, Y '+b.y.map(fmt).join('–')+' м, отметки '+b.elevation.map(fmt).join('…')+' м</p>'+resourceDetails(z.resources)+'<p><strong>Измеренные интервалы:</strong> '+(z.measured_intervals||[]).map(t=>escape(t.site_id)+' '+fmt(t.from_m)+'–'+fmt(t.to_m)+' м вдоль траектории').join(' · ')+'</p><p>'+z.signals.map(x=>'<span class="zone-tag">'+escape(labels[x]||x)+'</span>').join('')+'</p><button data-zone="'+escape(z.zone_id)+'">Показать на карте</button></article>';
+            const confidence=z.assessment?.score==null?'':'<div class="zone-confidence"><span class="muted">Индекс обоснованности</span>'+scoreBadge(z.assessment)+'</div>';
+            return '<article class="zone-card" style="--zone-color:'+escape(z.color)+'">'+
+              '<div class="zone-heading"><div><h3>'+escape(z.name)+' · '+escape(z.analyte)+'</h3><div class="muted">'+escape(z.zone_id)+'</div></div>'+
+              confidence+'<button type="button" data-zone="'+escape(z.zone_id)+'">Показать на карте</button></div>'+
+              resourceSummary(z.resources)+
+              '<details class="zone-details"><summary>Подробности расчёта и наблюдений</summary><div class="zone-details-content">'+
+              '<p><strong>Участки наблюдений:</strong> '+escape(z.sites.join(', '))+'</p>'+zoneAssessment(z)+
+              '<p><strong>Пиковое измеренное содержание:</strong> '+fmt(z.peak_measured_grade)+' '+escape(z.unit)+' (порог '+fmt(z.threshold)+')<br>'+
+              '<strong>Пробы:</strong> '+z.sample_count+' · <strong>Ячейки:</strong> '+z.observed_cell_count+' по наблюдениям, '+z.interpolated_cell_count+' по интерполяции, '+(z.forecast_cell_count??0)+' по гипотезе формы<br>'+
+              '<strong>Границы сеточной зоны:</strong> X '+b.x.map(fmt).join('–')+' м, Y '+b.y.map(fmt).join('–')+' м, отметки '+b.elevation.map(fmt).join('…')+' м</p>'+
+              resourceDetails(z.resources)+
+              '<p><strong>Измеренные интервалы:</strong> '+(z.measured_intervals||[]).map(t=>escape(t.site_id)+' '+fmt(t.from_m)+'–'+fmt(t.to_m)+' м вдоль траектории').join(' · ')+'</p>'+
+              '<p>'+z.signals.map(x=>'<span class="zone-tag">'+escape(labels[x]||x)+'</span>').join('')+'</p></div></details></article>';
           }).join(''):'<p class="muted">Нет выделенных зон для выбранного компонента.</p>';
         }
         resultsFilter.addEventListener('change',drawResults);
-        element('mineralDepositEstimates').addEventListener('click',event=>{
-          const button=event.target.closest('[data-deposit-mineral]');
-          if(!button)return;
-          resultsFilter.value=button.dataset.depositMineral;
-          drawResults();
-        });
         element('mineralZoneList').addEventListener('click',event=>{
           const button=event.target.closest('[data-zone]'); if(!button)return;
           const z=zones.find(z=>z.zone_id===button.dataset.zone); if(!z)return;
@@ -358,14 +347,12 @@ RECONSTRUCTION_SCRIPT = r'''
         });
         element('prospectiveAreaList').innerHTML=prospects.length?prospects.map(area=>{
           const details=area.evidence.map(e=>'<li>'+escape(prospectMethods[e.method]??e.method)+' · '+escape(e.observation_id)+(e.site_id?' · '+escape(e.site_id):'')+(e.analyte?' · '+escape(e.analyte):'')+(e.measured_from_m!=null?' · '+fmt(e.measured_from_m)+'–'+fmt(e.measured_to_m)+' м по скважине':'')+(e.qc_warning?' · предупреждение контроля качества':'')+'</li>').join('');
-          return '<tr data-prospect-row="'+escape(area.prospect_id)+'"><td><strong>'+escape(area.prospect_id)+'</strong><br>'+ (area.priority==='higher'?'Повышенный приоритет':'На проверку')+'</td><td>'+area.center_xy_m.map(fmt).join(' / ')+'</td><td>'+fmt(area.max_coincident_families)+' · '+escape(prospectFamilyText(area))+'<br>'+scoreBadge(area.assessment)+'</td><td>'+fmt(area.footprint_area_m2)+'</td><td>'+fmt(area.undrilled_surface_cell_count)+' из '+fmt(area.surface_cells.length)+'</td><td>'+escape(prospectMethodsText(area))+(area.assessment?'<details class="evidence-breakdown"><summary>Вклад совпавших признаков</summary><ul>'+area.assessment.components.map(c=>'<li>'+escape(assessmentFamilies[c.family]??c.family)+' · '+fmt(c.points)+' / '+fmt(c.weight)+' · '+escape(c.observation_id)+'</li>').join('')+'</ul></details>':'')+'<details class="prospect-observations"><summary>Источники ('+area.evidence.length+')</summary><ul>'+details+'</ul></details><button type="button" data-show-prospect="'+escape(area.prospect_id)+'">Показать на карте</button></td></tr>';
-        }).join(''):'<tr><td colspan="6">Нет участков с совпадением двух разных семейств признаков.</td></tr>';
+          return '<tr data-prospect-row="'+escape(area.prospect_id)+'"><td><strong>'+escape(area.prospect_id)+'</strong><br>'+ (area.priority==='higher'?'Повышенный приоритет':'На проверку')+'</td><td>'+area.center_xy_m.map(fmt).join(' / ')+'</td><td>'+fmt(area.max_coincident_families)+' · '+escape(prospectFamilyText(area))+'<br>'+scoreBadge(area.assessment)+'</td><td>'+fmt(area.footprint_area_m2)+'</td><td>'+escape(prospectMethodsText(area))+(area.assessment?'<details class="evidence-breakdown"><summary>Вклад совпавших признаков</summary><ul>'+area.assessment.components.map(c=>'<li>'+escape(assessmentFamilies[c.family]??c.family)+' · '+fmt(c.points)+' / '+fmt(c.weight)+' · '+escape(c.observation_id)+'</li>').join('')+'</ul></details>':'')+'<details class="prospect-observations"><summary>Источники ('+area.evidence.length+')</summary><ul>'+details+'</ul></details><button type="button" data-show-prospect="'+escape(area.prospect_id)+'">Показать на карте</button></td></tr>';
+        }).join(''):'<tr><td colspan="5">Нет участков с совпадением двух разных семейств признаков.</td></tr>';
         element('prospectiveAreaList').addEventListener('click',event=>{
           const b=event.target.closest('[data-show-prospect]');if(!b)return;
           selectedProspect=b.dataset.showProspect;selectedVoxel=null;filter.value='';evidenceFilter.value='prospective';drawVolume();drawLegend();element('tab-recognized').click();
         });
-        element('mineralAnomaliesSummary').textContent='Почвенных аномалий: '+model.soil_anomalies.length+' · геофизических аномалий: '+(result.geophysical_anomalies||[]).length+' · Интервалов магнитного каротажа с аномалиями: '+(result.summary?.downhole_magnetic_anomaly_count??0);
-        element('mineralAnomalyList').innerHTML=model.soil_anomalies.length?model.soil_anomalies.map(t=>'<tr><td>'+escape(t.site_id)+'</td><td>'+escape(t.analyte)+'</td><td>'+t.center_xyz_m.slice(0,2).map(fmt).join(' / ')+'</td><td>'+fmt(t.peak_result)+' / '+fmt(t.threshold)+' '+escape(t.unit)+'</td></tr>').join(''):'<tr><td colspan="4">Нет почвенных аномалий</td></tr>';
         element('downloadReconstructedMap').addEventListener('click',()=>download(JSON.stringify(model,null,2),'reconstructed_map.json','application/json'));
         drawVolume();drawLegend();drawResults();
       }
