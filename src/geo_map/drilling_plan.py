@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 
-from .boreholes import collar_bounds, TerrainTrajectoryError
+from .boreholes import collar_bounds, direction, TerrainTrajectoryError
 from .geophysics import CHANNELS
 from .recognition_geophysics import detect_geophysical_anomalies
 from .recognition_spatial import add_indexed_point, index_points, nearest_point, survey_radius
@@ -136,4 +136,38 @@ def validate_or_repair_holes(holes, surface, *, manual=False):
             break
         else:
             raise TerrainTrajectoryError(f"{hole['hole_id']}: не найдено допустимое устье при заданной длине и наклоне")
+    return adjustments
+
+
+def finish_at_bottom(holes, surface, *, manual=False):
+    """Complete an already planned synthetic trajectory at the common bottom.
+
+    Keep collars and azimuths, and increase inclination only when the original
+    automatic geometry would cross the side of the model or emerge into air.
+    This operation uses terrain geometry only, not mineral data.
+    """
+    adjustments = []
+    for hole in holes:
+        original_dip = hole['dip_deg']
+        collar_depth = surface.collar_depth(hole)
+        vertical_span = surface.dimensions['depth_m'] - collar_depth
+        if vertical_span <= 0:
+            raise TerrainTrajectoryError(f"{hole['hole_id']}: нет породы между устьем и дном карты")
+        dips = [original_dip] if manual else [original_dip, *range(math.ceil(original_dip)-1, -91, -1)]
+        failure = None
+        for dip in dips:
+            candidate = {**hole, 'dip_deg': dip}
+            candidate['depth_m'] = vertical_span / direction(candidate)[2]
+            try:
+                surface.validate(candidate)
+            except ValueError as exc:
+                failure = exc
+                continue
+            hole.update(dip_deg=dip, depth_m=candidate['depth_m'])
+            if dip != original_dip:
+                adjustments.append({'hole_id': hole['hole_id'], 'original_dip_deg': original_dip,
+                                    'adjusted_dip_deg': dip, 'reason': 'Геометрия границ карты и рельефа'})
+            break
+        else:
+            raise TerrainTrajectoryError(f"{hole['hole_id']}: нет допустимой траектории до дна") from failure
     return adjustments

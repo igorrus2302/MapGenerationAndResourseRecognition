@@ -20,6 +20,7 @@ from geo_map.recognition import recognize_deposits, save_recognition
 from geo_map.geophysics import add_geophysical_fields
 from geo_map.observations import generate_preliminary_observations, save_preliminary_observations
 from geo_map.workspace_server import serve_workspace
+from geo_map.observation_documents import export_observation_documents
 
 
 def parse_args() -> argparse.Namespace:
@@ -114,6 +115,7 @@ def main() -> None:
     def collect_preliminary() -> dict:
         preliminary = generate_preliminary_observations(data, observation_config, seed=observation_seed)
         path = save_preliminary_observations(preliminary, args.output / "observations")
+        export_observation_documents(preliminary, args.output / "observations" / "documents")
         print(f"Предварительные наблюдения сохранены: {path}", flush=True)
         print("Для запуска разведочной экспедиции нажмите кнопку на вкладке 03.", flush=True)
         return preliminary
@@ -127,7 +129,8 @@ def main() -> None:
         collect()
     else:
         serve_workspace(data, observation_config, observation_seed, collect_preliminary, collect,
-                        port=args.port, open_browser=not args.no_browser)
+                        port=args.port, open_browser=not args.no_browser,
+                        output_directory=args.output, mineral_catalog=mineral_catalog)
 
 
 def prepare_run_output(data: dict, output: Path, *, input_paths: tuple[Path | None, ...] = ()) -> None:
@@ -171,6 +174,7 @@ def run_expedition(data: dict, output: Path, observation_config: dict, observati
     recognition = recognize_deposits(observations, mineral_catalog, rock_catalog=rock_catalog)
     map_path = save_map(data, output / "map.json")
     observation_path = save_observations(observations, output / "observations")
+    export_observation_documents(observations, output / "observations" / "documents")
     recognition_path = save_recognition(recognition, output / "recognition.json")
     reconstruction_path = save_recognition(recognition["reconstructed_map"], output / "reconstructed_map.json")
     internal_directory = output / "internal"

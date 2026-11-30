@@ -7,6 +7,7 @@
     "layout": "hybrid",
     "hole_count": 25,
     "random_fraction": 0.4,
+    "depth_mode": "to_bottom",
     "depth_m": 300,
     "sample_length_m": 5,
     "orientations": [

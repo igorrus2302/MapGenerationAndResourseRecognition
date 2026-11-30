@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+import shutil
 import threading
 import webbrowser
 import json
@@ -12,10 +13,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Callable
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 
-from .viewer import build_viewer
-from .observations import PRELIMINARY_TABLES, TABLE_FIELDS
+from .viewer import build_viewer, _manual_observation_bundle
+from .observations import PRELIMINARY_TABLES, TABLE_FIELDS, save_preliminary_observations, save_observations
+from .server_import import import_observation_file
+from .observation_documents import MAX_DOCUMENT_BYTES
 
 
 def expedition_input(data: dict, config: dict, preliminary: dict | None, payload: dict | None) -> dict:
@@ -73,24 +76,49 @@ def expedition_input(data: dict, config: dict, preliminary: dict | None, payload
     return payload
 
 
+def _persist_import(bundle: dict, output_directory: Path, expedition_collected: bool) -> None:
+    """Prepare all exported observations before atomically replacing the active folder."""
+    destination=output_directory/'observations'
+    output_directory.mkdir(parents=True,exist_ok=True)
+    with TemporaryDirectory(prefix='.observation-import-',dir=output_directory) as tmp:
+        staging=Path(tmp)/'new'
+        backup=Path(tmp)/'old'
+        saver=save_observations if expedition_collected else save_preliminary_observations
+        saver(bundle, staging)
+        # Generated reports remain snapshots of the original expedition.
+        if (destination/'documents').is_dir():
+            shutil.copytree(destination/'documents',staging/'documents')
+        if destination.exists():destination.rename(backup)
+        try:
+            staging.rename(destination)
+        except Exception:
+            if backup.exists():backup.rename(destination)
+            raise
+
+
 def serve_workspace(data: dict[str, Any], observation_config: dict[str, Any],
                     observation_seed: int, collect_preliminary: Callable[[], dict],
                     collect_expedition: Callable[[dict], Path], *,
-                    port: int = 0, open_browser: bool = True) -> None:
-    """Serve three successive states, generating each stage on its own POST."""
+                    port: int = 0, open_browser: bool = True,
+                    output_directory: Path | None = None, mineral_catalog: dict | None = None) -> None:
+    """Serve explicit collection stages and authoritative file imports."""
     endpoint = "/collect/" + secrets.token_urlsafe(24)
     expedition_endpoint = "/expedition/" + secrets.token_urlsafe(24)
+    import_endpoint = "/import/" + secrets.token_urlsafe(24)
     with TemporaryDirectory(prefix="geo-workspace-") as directory:
         initial = build_viewer(
             data, Path(directory) / "initial.html",
             observation_config=observation_config, observation_seed=observation_seed,
             collect_endpoint=endpoint, expedition_endpoint=expedition_endpoint,
+            import_endpoint=import_endpoint if output_directory is not None else None,
             expedition_collected=False,
         )
         current = initial
         preliminary = None
+        active_bundle = _manual_observation_bundle(data,observation_config)
         expedition_collected = False
         lock = threading.Lock()
+        rocks=[{key:r[key] for key in ('id','name','color')} for r in data['rocks']]
 
         class Handler(BaseHTTPRequestHandler):
             def send_bytes(self, status: int, content: bytes, content_type: str) -> None:
@@ -101,6 +129,17 @@ def serve_workspace(data: dict[str, Any], observation_config: dict[str, Any],
                 self.end_headers()
                 self.wfile.write(content)
 
+            def send_json(self,status,body):
+                self.send_bytes(status,json.dumps(body,ensure_ascii=False,separators=(',',':'),allow_nan=False).encode(),'application/json')
+
+            def read_body(self,limit):
+                try:size=int(self.headers.get('Content-Length','0'))
+                except ValueError:raise ValueError('Некорректный размер файла')
+                if not 0<=size<=limit:raise ValueError('Слишком большой пакет наблюдений')
+                body=self.rfile.read(size)
+                if len(body)!=size:raise ValueError('Неполный файл')
+                return body
+
             def do_GET(self) -> None:
                 if urlsplit(self.path).path != "/":
                     self.send_error(404)
@@ -110,37 +149,97 @@ def serve_workspace(data: dict[str, Any], observation_config: dict[str, Any],
                 self.send_bytes(200, html, "text/html; charset=utf-8")
 
             def do_POST(self) -> None:
-                nonlocal current, preliminary, expedition_collected
-                if self.path not in {endpoint, expedition_endpoint}:
+                nonlocal current, preliminary, expedition_collected, active_bundle
+                parts=urlsplit(self.path)
+                path=parts.path
+                if path not in {endpoint, expedition_endpoint, import_endpoint}:
                     self.send_error(404)
                     return
                 with lock:
                     try:
-                        if self.path == endpoint and preliminary is None and not expedition_collected:
+                        if path == import_endpoint:
+                            if output_directory is None:
+                                raise ValueError('Серверный импорт недоступен')
+                            params=parse_qs(parts.query,keep_blank_values=True)
+                            one=lambda k,default='':params.get(k,[default])[0]
+                            table=one('table');scope=one('scope')
+                            if scope not in ('preliminary','field') or (scope=='field' and not expedition_collected):
+                                raise ValueError('Полевые наблюдения доступны после запуска экспедиции')
+                            if table not in TABLE_FIELDS:
+                                raise ValueError('Неизвестная таблица наблюдений')
+                            allowed=params.get('allowed',[])
+                            eligible=set(PRELIMINARY_TABLES) if scope=='preliminary' else set(TABLE_FIELDS)
+                            if not allowed or not set(allowed)<=eligible or table not in allowed:
+                                raise ValueError('Файл не соответствует текущему разделу наблюдений')
+                            body=self.read_body(MAX_DOCUMENT_BYTES)
+                            merged,result=import_observation_file(active_bundle,one('filename'),body,selected_table=table,
+                                allowed_tables=allowed,rock_reference=rocks,source_kind=one('source_kind'))
+                            if result['added']:
+                                if not expedition_collected:
+                                    merged['stage']='preliminary'
+                                else:
+                                    merged['recognition_stale']=True
+                                # Build the replacement page first; no recalculation after an import.
+                                next_view=build_viewer(data,Path(directory)/('imported-'+secrets.token_hex(8)+'.html'),observations=merged,
+                                    preliminary_collected=True,expedition_collected=expedition_collected,
+                                    expedition_endpoint=expedition_endpoint if not expedition_collected else None,
+                                    import_endpoint=import_endpoint,observation_seed=observation_seed,
+                                    observation_config=observation_config,mineral_catalog=mineral_catalog)
+                                _persist_import(merged,Path(output_directory),expedition_collected)
+                                active_bundle=merged
+                                if not expedition_collected:preliminary=merged
+                                current=next_view
+                                if expedition_collected:
+                                    # Persist the same snapshot for opening offline, with old results hidden.
+                                    try:
+                                        shutil.copyfile(next_view,Path(output_directory)/'map_view.html')
+                                    except OSError as error:
+                                        print(f'Не удалось обновить автономный HTML: {error}',flush=True)
+                            self.send_json(200,{'ok':True,'result':result,'bundle':active_bundle})
+                            return
+                        if path == endpoint and preliminary is None and not expedition_collected:
                             result = collect_preliminary()
                             current = build_viewer(data, Path(directory) / "preliminary.html", observations=result,
                                                    preliminary_collected=True, expedition_collected=False,
-                                                   expedition_endpoint=expedition_endpoint)
-                            preliminary = result
-                        elif self.path == expedition_endpoint and not expedition_collected:
-                            size = int(self.headers.get("Content-Length", "0"))
-                            if not 0 <= size <= 64 * 1024 * 1024:
-                                raise ValueError("Слишком большой пакет наблюдений")
-                            payload = json.loads(self.rfile.read(size)) if size else None
-                            tables = expedition_input(data, observation_config, preliminary, payload)
+                                                   expedition_endpoint=expedition_endpoint,
+                                                   import_endpoint=import_endpoint if output_directory is not None else None)
+                            preliminary = active_bundle = result
+                        elif path == expedition_endpoint and not expedition_collected:
+                            body=self.read_body(64*1024*1024)
+                            payload=json.loads(body) if body else None
+                            if output_directory is not None:
+                                # Only already validated server-side imports can enter expedition.
+                                tables=expedition_input(data,observation_config,preliminary,None)
+                                if payload is not None and payload!=tables:
+                                    raise ValueError('Наблюдения на странице устарели; обновите страницу')
+                            else:
+                                tables=expedition_input(data,observation_config,preliminary,payload)
                             current = collect_expedition(tables)
                             expedition_collected = True
-                    except ValueError as error:
-                        self.send_bytes(400, json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False).encode(), "application/json")
+                            if output_directory is not None:
+                                output=Path(output_directory)
+                                final_bundle=json.loads((output/'observations/observations.json').read_text(encoding='utf-8'))
+                                if active_bundle.get('import_log'):
+                                    final_bundle['import_log']=active_bundle['import_log']
+                                    path_json=output/'observations/observations.json'
+                                    temp=path_json.with_suffix('.tmp')
+                                    temp.write_text(json.dumps(final_bundle,ensure_ascii=False,indent=2,allow_nan=False),encoding='utf-8')
+                                    temp.replace(path_json)
+                                active_bundle=final_bundle
+                                recognition=json.loads((output/'recognition.json').read_text(encoding='utf-8'))
+                                current=build_viewer(data,current,observations=active_bundle,recognition=recognition,
+                                    preliminary_collected=True,expedition_collected=True,import_endpoint=import_endpoint,
+                                    observation_seed=observation_seed,mineral_catalog=mineral_catalog)
+                    except (ValueError,KeyError,TypeError) as error:
+                        self.send_json(400,{'ok':False,'error':str(error)})
                         return
                     except Exception as error:
                         print(f"Ошибка выполнения этапа: {error}", flush=True)
-                        self.send_bytes(500, b'{"ok":false}', "application/json")
+                        self.send_json(500,{'ok':False,'error':'Не удалось выполнить операцию. Проверьте сообщения в терминале.'})
                         return
-                self.send_bytes(200, b'{"ok":true}', "application/json")
+                self.send_json(200,{'ok':True})
 
             def log_message(self, format: str, *args: Any) -> None:
-                # Keep the terminal focused on the geological workflow.
                 pass
 
         with ThreadingHTTPServer(("127.0.0.1", port), Handler) as server:

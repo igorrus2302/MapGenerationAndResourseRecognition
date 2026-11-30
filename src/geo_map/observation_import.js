@@ -40,7 +40,7 @@ const ObservationImport = (() => {
     qc_type:['primary','duplicate','blank','standard'], qc_flag:['not_checked','pass','warning','fail'],
     result_qualifier:['eq','lt','gt','estimated'], feature_type:['bedding','contact','fracture','fault','vein','foliation'],
     terrain_type:['flat','slope','hill','depression','undetermined'],
-    sample_material:['soil','rock','regolith'], sample_source:['borehole','trench','surface'],
+    sample_material:['soil','rock','regolith'], sample_source:['borehole','trench','surface','laboratory'],
   };
   const numbers = new Set('x_m y_m collar_elevation_m total_depth_m azimuth_deg dip_deg position_uncertainty_m from_m to_m depth_m density_g_cm3 porosity_percent density_error_g_cm3 porosity_error_percent strike_deg dip_direction_deg offset_estimate_m sampling_depth_from_m sampling_depth_to_m result_value detection_limit surface_elevation_m elevation_uncertainty_m slope_deg local_relief_m magnetic_anomaly_nt magnetic_sigma_nt magnetic_susceptibility_si magnetic_sigma_si gamma_count_rate_cps gamma_sigma_cps counting_time_s start_x_m start_y_m end_x_m end_y_m width_m surveyed_length_m reference_value reference_uncertainty absolute_difference relative_difference_percent acceptance_limit'.split(' '));
   const signed = new Set('x_m y_m start_x_m start_y_m end_x_m end_y_m collar_elevation_m surface_elevation_m magnetic_anomaly_nt magnetic_susceptibility_si local_relief_m dip_deg offset_estimate_m absolute_difference relative_difference_percent'.split(' '));
@@ -393,7 +393,8 @@ const ObservationImport = (() => {
       assert(!ctx.samples.has(row.sample_id),'Идентификатор контрольной пробы совпадает с первичной пробой');
       assert(!ctx.controls.some(other=>other!==row&&other.sample_id===row.sample_id&&other.analyte===row.analyte),'Повторный аналит контрольной пробы');
       assert(row.qc_type!=='primary','В таблице контроля качества допускаются duplicate, blank и standard');
-      const sourceField={borehole:'hole_id',trench:'trench_id',surface:null}[row.sample_source];
+      const sourceField={borehole:'hole_id',trench:'trench_id',surface:null,laboratory:null}[row.sample_source];
+      if(row.sample_source==='laboratory')assert(row.qc_type!=='duplicate','Лабораторная контрольная проба должна быть blank или standard');
       if(sourceField)assert(row[sourceField],'Для источника '+row.sample_source+' нужна ссылка '+sourceField);
       if(row.sample_source!=='borehole')assert(!row.hole_id,'Лишняя ссылка hole_id для выбранного источника');
       if(row.sample_source!=='trench')assert(!row.trench_id,'Лишняя ссылка trench_id для выбранного источника');

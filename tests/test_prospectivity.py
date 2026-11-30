@@ -20,7 +20,10 @@ class ProspectivityTests(unittest.TestCase):
                        (112.5,37.5),(137.5,12.5),(162.5,12.5),(187.5,12.5)]
 
     def result(self):
-        return recognize_deposits(self.bundle,self.catalog)['reconstructed_map']
+        from geo_map.evidence_assessment import load_settings
+        settings=deepcopy(load_settings())
+        settings['prospect_fusion']['mode']='legacy'
+        return recognize_deposits(self.bundle,self.catalog,assessment_settings=settings)['reconstructed_map']
 
     def survey(self, method, anomaly=4):
         magnetic = method=='magnetic'

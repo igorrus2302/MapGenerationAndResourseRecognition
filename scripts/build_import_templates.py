@@ -10,6 +10,7 @@ from zipfile import ZIP_STORED, ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 from geo_map.observations import TABLE_FIELDS
+from geo_map.observation_documents import FIELD_TABLES, LAB_TABLES, write_field_report, write_laboratory_certificate
 
 DESTINATION = ROOT / 'templates/observations/manual'
 NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
@@ -64,6 +65,11 @@ def main() -> None:
         book.writestr('xl/_rels/workbook.xml.rels', f'<Relationships xmlns="{PACKAGE}">{relationships}</Relationships>')
         for i, (_, rows) in enumerate(sheets, 1):
             book.writestr(f'xl/worksheets/sheet{i}.xml', sheet_xml(rows))
+
+    write_field_report(DESTINATION / 'field_report_template.docx', {name: [] for name in FIELD_TABLES}, TABLE_FIELDS,
+                       title='Шаблон полевого отчёта')
+    write_laboratory_certificate(DESTINATION / 'laboratory_certificate_template.pdf', {name: [] for name in LAB_TABLES},
+                                 TABLE_FIELDS, title='Шаблон лабораторного заключения')
 
 
 if __name__ == '__main__':

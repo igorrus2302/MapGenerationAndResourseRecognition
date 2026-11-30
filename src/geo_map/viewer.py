@@ -215,6 +215,8 @@ HTML_TEMPLATE = r'''<!doctype html>
     const PRELIMINARY_COLLECTED = __PRELIMINARY_COLLECTED__;
     const COLLECT_ENDPOINT = __COLLECT_ENDPOINT__;
     const EXPEDITION_ENDPOINT = __EXPEDITION_ENDPOINT__;
+    const OBSERVATION_IMPORT_ENDPOINT = __OBSERVATION_IMPORT_ENDPOINT__;
+    const OBSERVATION_DOCUMENT_TEMPLATES = __OBSERVATION_DOCUMENT_TEMPLATES__;
     const EXPEDITION_COLLECTED = __EXPEDITION_COLLECTED__;
 
     const canvas = document.getElementById('mapCanvas');
@@ -922,7 +924,7 @@ def build_viewer(data: dict[str, Any], path: str | Path, *, observations: dict[s
                  observation_seed: int | None = None, collect_endpoint: str | None = None,
                  preliminary_collected: bool = False, expedition_endpoint: str | None = None,
                  expedition_collected: bool | None = None,
-                 mineral_catalog: dict[str, Any] | None = None) -> Path:
+                 mineral_catalog: dict[str, Any] | None = None, import_endpoint: str | None = None) -> Path:
     """Create an offline workspace for truth, surveys, fieldwork, recognition and comparison."""
     output_path = Path(path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -972,8 +974,12 @@ def build_viewer(data: dict[str, Any], path: str | Path, *, observations: dict[s
     embedded_rocks = json.dumps(reference_rocks, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
     workbook = Path(__file__).resolve().parents[2] / "templates/observations/manual/manual_observations.xlsx"
     template_bytes = base64.b64encode(workbook.read_bytes()).decode("ascii") if workbook.is_file() else ""
+    document_templates = {}
+    for ext, name in (("docx", "field_report_template.docx"), ("pdf", "laboratory_certificate_template.pdf")):
+        template = workbook.parent / name
+        if template.is_file():document_templates[ext]=base64.b64encode(template.read_bytes()).decode("ascii")
     quality_reports = render_quality_reports(data, recognition, mineral_catalog=mineral_catalog,
-                                             observation_seed=observation_seed)
+                                             observation_seed=observation_seed, observations=observations)
     data_replacements = {"__QUALITY_REPORTS_HTML__": quality_reports, "__OBSERVATION_DATA__": public_observations, "__RECOGNITION_DATA__": public_recognition,
                          "__OBSERVATION_IMPORT_ROCKS__": embedded_rocks,
                          "__OBSERVATION_IMPORT_XLSX__": json.dumps(template_bytes),
@@ -983,6 +989,8 @@ def build_viewer(data: dict[str, Any], path: str | Path, *, observations: dict[s
                          "__PRELIMINARY_COLLECTED__": json.dumps(preliminary_collected),
                          "__COLLECT_ENDPOINT__": json.dumps(collect_endpoint),
                          "__EXPEDITION_ENDPOINT__": json.dumps(expedition_endpoint),
+                         "__OBSERVATION_IMPORT_ENDPOINT__": json.dumps(import_endpoint),
+                         "__OBSERVATION_DOCUMENT_TEMPLATES__": json.dumps(document_templates),
                          "__EXPEDITION_COLLECTED__": json.dumps(expedition_collected)}
     html = re.sub("|".join(data_replacements), lambda match: data_replacements[match.group()], html)
     output_path.write_text(html, encoding="utf-8")

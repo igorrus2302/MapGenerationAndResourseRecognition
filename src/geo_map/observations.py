@@ -11,10 +11,10 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from .boreholes import collar_bounds, orientation, validate_trajectory
+from .boreholes import collar_bounds, direction, orientation, validate_trajectory
 from .downhole_gamma import DEFAULT_SETTINGS as GAMMA_LOG_DEFAULTS, DownholeGammaLogger, TABLE_FIELDS as GAMMA_LOG_FIELDS, validate_gamma_logging
 from .downhole_magnetic import DEFAULT_SETTINGS as MAGNETIC_LOG_DEFAULTS, DownholeMagneticLogger, TABLE_FIELDS as MAGNETIC_LOG_FIELDS, validate_magnetic_logging
-from .drilling_plan import DEFAULT_RANDOM_FRACTION, target_boreholes, validate_or_repair_holes
+from .drilling_plan import DEFAULT_RANDOM_FRACTION, finish_at_bottom, target_boreholes, validate_or_repair_holes
 from .geophysical_observations import GEOPHYSICAL_DIRECTORIES, GEOPHYSICAL_TABLES, LEGACY_GEOPHYSICAL_TABLE, point_geojson, split_legacy_geophysical_bundle
 from .observation_tools import TruthSampler, _number, _rng, measure_grade
 from .observation_models import EXTRA_TABLE_FIELDS, extend_campaign, survey_preliminary, validate_extensions
@@ -64,7 +64,7 @@ def with_magnetic_log_schema(bundle: dict[str, Any]) -> dict[str, Any]:
     return migrated
 
 
-def _validate_config(config: dict[str, Any], dimensions: dict[str, Any]) -> None:
+def _validate_config(config: dict[str, Any], dimensions: dict[str, Any], surface=None) -> None:
     for key in ("campaign_id", "title", "date"):
         if not isinstance(config.get(key), str) or not config[key].strip():
             raise ValueError(f"Не заполнено поле экспедиции {key}")
@@ -73,6 +73,8 @@ def _validate_config(config: dict[str, Any], dimensions: dict[str, Any]) -> None
         raise ValueError("ideal должен быть логическим значением")
     drilling = config["drilling"]
     depth = _number(drilling["depth_m"], "drilling.depth_m", positive=True)
+    if drilling.get("depth_mode", "fixed") not in {"fixed", "to_bottom"}:
+        raise ValueError("drilling.depth_mode: допустимы fixed, to_bottom")
     sample_length = _number(drilling["sample_length_m"], "drilling.sample_length_m", positive=True)
     if sample_length < 0.000001:
         raise ValueError("Шаг опробования должен быть не меньше 0.000001 м")
@@ -103,7 +105,9 @@ def _validate_config(config: dict[str, Any], dimensions: dict[str, Any]) -> None
         if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= 10000:
             raise ValueError("drilling.hole_count: требуется целое число от 1 до 10000")
     holes = _plan_holes(dimensions, drilling, seed=0)
-    validate_gamma_logging(config, holes)
+    if drilling.get("depth_mode") == "to_bottom":
+        finish_at_bottom(holes, surface, manual=layout == "manual")
+    validate_gamma_logging(config, _legacy_log_holes(holes, drilling))
     validate_magnetic_logging(config, holes)
     planned_samples = sum(math.ceil(hole["depth_m"] / sample_length) for hole in holes)
     noise = config.get("noise", {})
@@ -134,14 +138,27 @@ def _plan_holes(dimensions: dict[str, Any], drilling: dict[str, Any], seed: int,
         for settings in drilling["holes"]:
             hole = {"depth_m": drilling["depth_m"], **settings,
                     **orientation({**defaults, **settings})}
-            validate_trajectory(hole, dimensions)
+            if drilling.get("depth_mode") != "to_bottom":
+                validate_trajectory(hole, dimensions)
             holes.append(hole)
         return holes
     patterns = drilling.get("orientations", [defaults])
     if not isinstance(patterns, list) or not patterns or any(not isinstance(item, dict) for item in patterns):
         raise ValueError("drilling.orientations: нужен непустой список направлений")
     angles = [orientation({**defaults, **item}) for item in patterns]
-    bounds = [collar_bounds(dimensions, drilling["depth_m"], item) for item in angles]
+    # In bottom mode the initial placement remains based on the existing
+    # nominal survey length; it is reduced only for maps that cannot fit it.
+    # Actual trajectory lengths are then assigned from terrain geometry.
+    lengths = []
+    for item in angles:
+        length = drilling["depth_m"]
+        if drilling.get("depth_mode") == "to_bottom":
+            dx, dy, dz = direction(item)
+            length = min(length, dimensions["depth_m"] / dz,
+                         dimensions["width_m"] * .95 / abs(dx) if dx else math.inf,
+                         dimensions["height_m"] * .95 / abs(dy) if dy else math.inf)
+        lengths.append(length)
+    bounds = [collar_bounds(dimensions, length, item) for length, item in zip(lengths, angles)]
     count = drilling["hole_count"]
     width, height = dimensions["width_m"], dimensions["height_m"]
     columns = max(1, min(count, math.ceil(math.sqrt(count * width / height))))
@@ -156,11 +173,18 @@ def _plan_holes(dimensions: dict[str, Any], drilling: dict[str, Any], seed: int,
             fx = ((index % columns) + 0.5) / columns
             fy = ((index // columns) + 0.5) / rows
         holes.append({"hole_id": f"BH-{index + 1:03d}", "x_m": xmin + fx * (xmax - xmin),
-                      "y_m": ymin + fy * (ymax - ymin), "depth_m": drilling["depth_m"], **angles[index % len(angles)]})
+                      "y_m": ymin + fy * (ymax - ymin), "depth_m": lengths[index % len(lengths)], **angles[index % len(angles)]})
     if layout == "hybrid" and geophysical_channels:
         target_boreholes(holes, bounds, dimensions, geophysical_channels,
                          drilling.get("random_fraction", DEFAULT_RANDOM_FRACTION))
     return holes
+
+
+def _legacy_log_holes(holes, drilling):
+    """Retain the nominal range of the existing radiological measurements."""
+    if drilling.get('depth_mode') != 'to_bottom':
+        return holes
+    return [{**h, 'depth_m': min(h['depth_m'], drilling['depth_m'])} for h in holes]
 
 
 def generate_preliminary_observations(truth_map: dict[str, Any], config: dict[str, Any], seed: int | None = None) -> dict[str, Any]:
@@ -183,6 +207,7 @@ def generate_preliminary_observations(truth_map: dict[str, Any], config: dict[st
         "campaign": {"campaign_id": config["campaign_id"], "title": config["title"], "date": config["date"],
                      "coordinate_system": "local_cartesian", "width_m": dimensions["width_m"], "height_m": dimensions["height_m"]},
         "plan": {"layout": config["drilling"].get("layout", "grid"), "sample_length_m": config["drilling"]["sample_length_m"],
+                 "depth_mode": config["drilling"].get("depth_mode", "fixed"),
                  "borehole_path": "straight", "borehole_depth_reference": "measured_depth_m", "ideal": config.get("ideal", False),
                  "analytes": [{key: item[key] for key in ("analyte", "unit", "detection_limit")} for item in config["analytes"]],
                  "methods": deepcopy(settings)},
@@ -202,12 +227,12 @@ def generate_observations(truth_map: dict[str, Any], config: dict[str, Any], see
     """Return measured data only; latent sample values never leave this function."""
     config = deepcopy(config)
     dimensions = truth_map["dimensions"]
-    _validate_config(config, dimensions)
+    sampler = TruthSampler(truth_map)
+    _validate_config(config, dimensions, sampler.surface)
     seed = secrets.randbits(63) if seed is None else int(seed)
     ideal = config.get("ideal", False)
     noise = {} if ideal else config.get("noise", {})
     sigma = lambda key: noise.get(key, 0.0)
-    sampler = TruthSampler(truth_map)
     tables: dict[str, list[dict[str, Any]]] = {name: [] for name in TABLE_FIELDS}
     rocks = {rock["id"]: rock for rock in truth_map["rocks"]}
     campaign_id, logged_date = config["campaign_id"], config["date"]
@@ -233,7 +258,15 @@ def generate_observations(truth_map: dict[str, Any], config: dict[str, Any], see
     drilling = config["drilling"]
     geophysical_channels = {method: tables[table] for method, table in GEOPHYSICAL_TABLES.items()}
     holes = _plan_holes(dimensions, drilling, seed, geophysical_channels=geophysical_channels)
-    terrain_adjustments = validate_or_repair_holes(holes, sampler.surface, manual=drilling.get("layout") == "manual")
+    bottom_mode = drilling.get("depth_mode") == "to_bottom"
+    angle_adjustments = finish_at_bottom(holes, sampler.surface, manual=drilling.get("layout") == "manual") if bottom_mode else []
+    terrain_adjustments = [] if bottom_mode else validate_or_repair_holes(holes, sampler.surface, manual=drilling.get("layout") == "manual")
+    # Validate the actual lengths after the preliminary survey, not just the
+    # nominal length or the provisional plan used in configuration validation.
+    validate_gamma_logging(config, _legacy_log_holes(holes, drilling))
+    validate_magnetic_logging(config, holes)
+    expected_samples = sum(math.ceil(h['depth_m']/drilling['sample_length_m']) for h in holes)
+    validate_extensions(config, dimensions, expected_samples, expected_samples*len(config['analytes']))
     gamma_enabled = config.get("downhole_gamma", {}).get("enabled", False)
     gamma_logger = DownholeGammaLogger(truth_map, config, seed, mineral_catalog) if gamma_enabled else None
     magnetic_enabled = config.get("downhole_magnetic", {}).get("enabled", False)
@@ -243,16 +276,26 @@ def generate_observations(truth_map: dict[str, Any], config: dict[str, Any], see
         hole_id, x, y, depth = hole["hole_id"], hole["x_m"], hole["y_m"], hole["depth_m"]
         hole["collar_elevation_m"] = sampler.column(x, y).get("surface_elevation_m", 0)
         rng = _rng(seed, "collar", hole_id)
+        measured_x, measured_y = x + rng.gauss(0, sigma("position_sigma_m")), y + rng.gauss(0, sigma("position_sigma_m"))
+        # Keep the noisy published collar and final point in the rectangle.
+        vx, vy, _ = direction(hole)
+        def bounded_collar(value, delta, limit):
+            low, high = max(0., -delta), min(limit, limit-delta)
+            return round(max(low, min(value, high)), 6)
+        measured_x = bounded_collar(measured_x, vx*depth, dimensions['width_m'])
+        measured_y = bounded_collar(measured_y, vy*depth, dimensions['height_m'])
         append("borehole_collars", hole_id=hole_id,
-               x_m=round(x + rng.gauss(0, sigma("position_sigma_m")), 6),
-               y_m=round(y + rng.gauss(0, sigma("position_sigma_m")), 6),
+               x_m=measured_x, y_m=measured_y,
                collar_elevation_m=hole["collar_elevation_m"], total_depth_m=depth, azimuth_deg=hole["azimuth_deg"], dip_deg=hole["dip_deg"],
                coordinate_system="local_cartesian", position_uncertainty_m=sigma("position_sigma_m"),
                drilling_method="synthetic_core", start_date=logged_date, end_date=logged_date, hole_status="completed")
         lithology = []
         parts = sampler.borehole_segments(hole, 0, depth)
         if gamma_logger:
-            gamma_logger.log(hole, parts, append)
+            logging_hole = _legacy_log_holes([hole], drilling)[0]
+            # The new model depth does not extend the radiological survey range.
+            logging_parts = parts if logging_hole['depth_m'] == depth else sampler.borehole_segments(hole, 0, logging_hole['depth_m'])
+            gamma_logger.log(logging_hole, logging_parts, append)
         if magnetic_logger:
             magnetic_logger.log(hole, parts, append)
         for part in parts:
@@ -297,16 +340,21 @@ def generate_observations(truth_map: dict[str, Any], config: dict[str, Any], see
             if rng.random() < sigma("missing_sample_probability"):
                 continue
             sample_count += 1
-            sample = sampler.sample_borehole(hole, start, end, config["analytes"])
+            panel = config['analytes']
+            if bottom_mode and end > drilling['depth_m']:
+                from .prospect_profiles import ORDINARY_COMPONENTS
+                ordinary = set(ORDINARY_COMPONENTS.values())
+                panel = [a for a in panel if (a['analyte'], a['unit']) in ordinary]
+            sample = sampler.sample_borehole(hole, start, end, panel)
             source_samples[sample_id] = {"source": "borehole", "hole_id": hole_id,
-                                         "grades": sample["grades"], "analytes": config["analytes"]}
+                                         "grades": sample["grades"], "analytes": panel}
             append("downhole_properties", hole_id=hole_id, measurement_id=f"{hole_id}-P{index + 1:04d}",
                    from_m=start, to_m=end,
                    density_g_cm3=round(max(0.000001, sample["density_g_cm3"] + rng.gauss(0, sigma("density_sigma_g_cm3"))), 6),
                    porosity_percent=round(max(0, min(100, sample["porosity_percent"] + rng.gauss(0, sigma("porosity_sigma_percent")))), 6),
                    measurement_method="synthetic_core_measurement", density_error_g_cm3=sigma("density_sigma_g_cm3"),
                    porosity_error_percent=sigma("porosity_sigma_percent"), qc_flag="not_checked")
-            for analyte in config["analytes"]:
+            for analyte in panel:
                 qc = config.get("quality_control", {})
                 result = measure_grade(sample["grades"][analyte["analyte"]], analyte, noise, seed, sample_id,
                                        ideal=ideal, bias_fraction=qc.get("batch_bias_fraction", 0),
@@ -332,7 +380,8 @@ def generate_observations(truth_map: dict[str, Any], config: dict[str, Any], see
                      "coordinate_system": "local_cartesian", "width_m": dimensions["width_m"], "height_m": dimensions["height_m"]},
         "plan": {"layout": config["drilling"].get("layout", "grid"), "sample_length_m": step,
                  "borehole_path": "straight", "borehole_depth_reference": "measured_depth_m",
-                 "ideal": ideal, "terrain_adjustments": terrain_adjustments, "analytes": [{key: item[key] for key in ("analyte", "unit", "detection_limit")} for item in config["analytes"]], "methods": extra["methods"]},
+                 "ideal": ideal, "terrain_adjustments": terrain_adjustments, "depth_mode": drilling.get("depth_mode", "fixed"),
+                 "angle_adjustments": angle_adjustments, "analytes": [{key: item[key] for key in ("analyte", "unit", "detection_limit")} for item in config["analytes"]], "methods": extra["methods"]},
         "summary": {"hole_count": len(holes), "terrain_adjusted_hole_count": len(terrain_adjustments), "drilled_m": round(sum(hole["depth_m"] for hole in holes), 6),
                     "vertical_hole_count": sum(hole["dip_deg"] == -90 for hole in holes),
                     "inclined_hole_count": sum(hole["dip_deg"] != -90 for hole in holes),
@@ -351,6 +400,7 @@ def generate_observations(truth_map: dict[str, Any], config: dict[str, Any], see
             "Отметка устья и отметки обнажений заданы относительно общего нулевого уровня. Глубины почвенных и траншейных проб отсчитываются от местной поверхности.",
             "В скважинных и траншейных пробах содержание постоянно внутри сохранённого интервала минерализации; вне таких интервалов принято нулевым. Для почвенной геохимии используется отдельная условная модель фона и переноса.",
             "Шаг опробования не повышает пространственное разрешение исходной модели.",
+            *(["В режиме до дна длины скважин определяются геометрией карты. Обычные измерения продолжаются до забоя; диапазон радиологических измерений не расширяется."] if bottom_mode else []),
             "Гамма-каротаж моделирует локальный отклик пород вдоль ствола. Это условный измерительный канал, независимый от отбора проб.",
             "Магнитный каротаж измеряет объёмную магнитную восприимчивость (СИ) вдоль ствола; моделируется локальный отклик пород и магнитных руд, независимо от отбора керна.",
             "Результат с квалификатором lt означает содержание ниже указанного предела обнаружения, а не измеренный ноль.",

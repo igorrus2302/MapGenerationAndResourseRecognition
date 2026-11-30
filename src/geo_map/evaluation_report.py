@@ -94,6 +94,15 @@ def render_report(runs, summary, failures=()):
     lines+=_table(['Seed карты','Участков','Истинная оставшаяся площадь, м²','Выделено, м²','Пересечение, м²','Precision','Recall','IoU'],[
         [r['map_seed'],r['prospective_areas']['count'],*[_fmt(r['prospective_areas']['metrics'][k],0) for k in ('truth_m2','predicted_m2','tp_m2')],
          *[_pct(r['prospective_areas']['metrics'][k]) for k in ('precision','recall','iou')]] for r in runs])
+    diagnostics=[(run,d) for run in runs for d in run.get('deposit_diagnostics',[])]
+    if diagnostics:
+        from .miss_diagnostics import REASON_LABELS, hypothesis_label
+        lines+=['## Диагностика залежей','',
+                'Отдельные синтетические залежи обычных компонентов. Причина определяется по пространственному совпадению и пересечению зарегистрированных проб; это ретроспективная диагностика, а не доказательство геологической причины. Гипотеза на поверхности не подтверждает глубину или ресурсы.','']
+        lines+=_table(['Seed','Залежь','Ископаемое','Recall','Пересекающих / пригодных / положительных проб','Профиль','Совпадающая гипотеза','Причина'],[
+            [run['map_seed'],d['deposit_id'],d['name'],_pct(d['recall']),
+             ' / '.join(_fmt(d[k],0) for k in ('intersecting_sample_count','quantified_sample_count','positive_sample_count')),
+             'есть' if d['profile_available'] else 'нет',hypothesis_label(d),REASON_LABELS[d['reason']]] for run,d in diagnostics])
     lines+=['## 4. Ограничения','',
              '- Отчёт проверяет качество на синтетических данных, а не на реальных геологических объектах.',
              '- Метрики считаются по объёму, а не количеству несовместимых по размеру ячеек. Неподтверждённые участки оцениваются отдельно по площади.',
@@ -144,4 +153,10 @@ def write_reports(runs, output, *, failures=()):
     _write_csv(root/'prospective_metrics.csv',['map_seed','observation_seed','area_count',*prospect_fields],[
         {'map_seed':r['map_seed'],'observation_seed':r.get('observation_seed'),'area_count':r['prospective_areas']['count'],
          **{k:r['prospective_areas']['metrics'][k] for k in prospect_fields}} for r in runs])
+    diagnostic_fields=('deposit_id','mineral_id','name','truth_volume_m3','matched_volume_m3','recall','profile_available',
+                       'matching_surface_hypothesis','matching_subsurface_hypothesis','intersecting_sample_count',
+                       'quantified_sample_count','positive_sample_count','reason')
+    _write_csv(root/'deposit_diagnostics.csv',['map_seed','observation_seed',*diagnostic_fields],[
+        {'map_seed':r['map_seed'],'observation_seed':r.get('observation_seed'),**{k:d[k] for k in diagnostic_fields}}
+        for r in runs for d in r.get('deposit_diagnostics',[])])
     return summary

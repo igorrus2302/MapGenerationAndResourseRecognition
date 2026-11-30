@@ -392,12 +392,21 @@ def recognize_deposits(observations: dict[str, Any], mineral_catalog: dict[str, 
     for index, target in enumerate(targets, 1):
         target["target_id"] = f"TARGET-{index:04d}"
     reconstructed = reconstruct_map(observations, targets, mineral_catalog, rock_catalog=rock_catalog, assessment_settings=settings, resource_settings=resource_settings)
-    prospects = find_prospects(observations, reconstructed, targets, mineral_catalog, geophysics, gamma_log, magnetic_log, settings=settings)
-    reconstructed['schema_version'] = '1.6'
+    fusion_mode = settings.get('prospect_fusion', {}).get('mode', 'legacy')
+    if fusion_mode == 'fusion':
+        from .prospect_fusion import fuse_prospects
+        prospects, fusion = fuse_prospects(observations, reconstructed, mineral_catalog, settings, rock_catalog, magnetic_log)
+        reconstructed['prospect_fusion'] = fusion
+        reconstructed['summary']['subsurface_hypothesis_count'] = len(fusion['subsurface_hypotheses'])
+    else:
+        prospects = find_prospects(observations, reconstructed, targets, mineral_catalog, geophysics, gamma_log, magnetic_log, settings=settings)
+    reconstructed['schema_version'] = '1.7' if fusion_mode == 'fusion' else '1.6'
     reconstructed['parameters']['evidence_assessment'] = settings
     reconstructed['prospective_areas'] = prospects
-    reconstructed['parameters']['prospectivity'] = {'minimum_independent_families': MIN_FAMILIES,
-        'spatial_reference': 'horizontal_projection_only', 'excluded': 'reconstructed_ore_columns'}
+    reconstructed['parameters']['prospectivity'] = {'method': fusion_mode,
+        'spatial_reference': 'horizontal_projection_only', 'excluded': 'reconstructed_ore_columns',
+        **({'minimum_independent_families': MIN_FAMILIES} if fusion_mode == 'legacy' else
+           {'subsurface_reference': 'actual_measured_intervals_only'})}
     reconstructed['summary']['prospective_area_count'] = len(prospects)
     reconstructed['summary']['prospective_surface_cell_count'] = sum(len(a['surface_cells']) for a in prospects)
     return {

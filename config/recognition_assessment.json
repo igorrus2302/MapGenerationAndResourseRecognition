@@ -31,5 +31,100 @@
   "minimum_forecast_scale": 0.7,
   "zone_spatial_weight": 0.35,
   "zone_mixed_cell_penalty": 10,
-  "prospect_higher_priority_score": 55
+  "prospect_higher_priority_score": 55,
+  "prospect_fusion": {
+    "mode": "fusion",
+    "surface_weights": {
+      "geochemistry": 80,
+      "geology": 20
+    },
+    "magnetic_surface_weights": {
+      "geochemistry": 50,
+      "magnetic": 35,
+      "geology": 15
+    },
+    "subsurface_weights": {
+      "assay": 60,
+      "geology": 25,
+      "core": 15
+    },
+    "minimum_signal": 0.14,
+    "surface_threshold": 18,
+    "subsurface_threshold": 45,
+    "surface_radius_factor": 1.25,
+    "maximum_surface_fraction": 0.08,
+    "local_neighbors": 12,
+    "magnetic_subsurface_weights": {
+      "assay": 50,
+      "geology": 20,
+      "core": 10,
+      "magnetic": 20
+    },
+    "profiles": {
+      "copper": {
+        "surface": {"weights": {"geochemistry": 80, "geology": 20}, "minimum_coverage": 0, "minimum_families": 1},
+        "subsurface": {"weights": {"assay": 60, "geology": 25, "core": 15}, "minimum_coverage": 0, "minimum_families": 2}
+      },
+      "iron": {
+        "surface": {"weights": {"geochemistry": 50, "magnetic": 35, "geology": 15}, "minimum_coverage": 0, "minimum_families": 1},
+        "subsurface": {"weights": {"assay": 50, "geology": 20, "core": 10, "magnetic": 20}, "minimum_coverage": 0, "minimum_families": 2}
+      },
+      "gold": {
+        "surface": {"weights": {"geochemistry": 80, "geology": 20}, "minimum_coverage": 0, "minimum_families": 1},
+        "subsurface": {"weights": {"assay": 60, "geology": 25, "core": 15}, "minimum_coverage": 0, "minimum_families": 2}
+      },
+      "coal": {
+        "surface": {"weights": {"geochemistry": 80, "geology": 20}, "minimum_coverage": 60, "minimum_families": 2},
+        "subsurface": {"weights": {"assay": 60, "geology": 25, "core": 15}, "minimum_coverage": 65, "minimum_families": 2}
+      },
+      "diamond": {
+        "surface": {"weights": {"geochemistry": 80, "geology": 20}, "minimum_coverage": 60, "minimum_families": 2},
+        "subsurface": {"weights": {"assay": 60, "geology": 25, "core": 15}, "minimum_coverage": 65, "minimum_families": 2}
+      },
+      "emerald": {
+        "surface": {"weights": {"geochemistry": 80, "geology": 20}, "minimum_coverage": 60, "minimum_families": 2},
+        "subsurface": {"weights": {"assay": 60, "geology": 25, "core": 15}, "minimum_coverage": 65, "minimum_families": 2}
+      },
+      "bauxite": {
+        "surface": {"weights": {"geochemistry": 80, "geology": 20}, "minimum_coverage": 60, "minimum_families": 2},
+        "subsurface": {"weights": {"assay": 60, "geology": 25, "core": 15}, "minimum_coverage": 65, "minimum_families": 2}
+      },
+      "lead_zinc": {
+        "surface": {"weights": {"geochemistry": 80, "geology": 20}, "minimum_coverage": 60, "minimum_families": 2},
+        "subsurface": {"weights": {"assay": 60, "geology": 25, "core": 15}, "minimum_coverage": 65, "minimum_families": 2}
+      },
+      "nickel_copper": {
+        "surface": {"weights": {"geochemistry": 80, "geology": 20}, "minimum_coverage": 60, "minimum_families": 2},
+        "subsurface": {"weights": {"assay": 60, "geology": 25, "core": 15}, "minimum_coverage": 65, "minimum_families": 2}
+      },
+      "chromite": {
+        "surface": {"weights": {"geochemistry": 80, "geology": 20}, "minimum_coverage": 60, "minimum_families": 2},
+        "subsurface": {"weights": {"assay": 60, "geology": 25, "core": 15}, "minimum_coverage": 65, "minimum_families": 2}
+      },
+      "tin_tungsten": {
+        "surface": {"weights": {"geochemistry": 80, "geology": 20}, "minimum_coverage": 60, "minimum_families": 2},
+        "subsurface": {"weights": {"assay": 60, "geology": 25, "core": 15}, "minimum_coverage": 65, "minimum_families": 2}
+      },
+      "lithium": {
+        "surface": {"weights": {"geochemistry": 80, "geology": 20}, "minimum_coverage": 60, "minimum_families": 2},
+        "subsurface": {"weights": {"assay": 60, "geology": 25, "core": 15}, "minimum_coverage": 65, "minimum_families": 2}
+      },
+      "copper_zinc_vms": {
+        "surface": {"weights": {"geochemistry": 80, "geology": 20}, "minimum_coverage": 60, "minimum_families": 2},
+        "subsurface": {"weights": {"assay": 60, "geology": 25, "core": 15}, "minimum_coverage": 65, "minimum_families": 2}
+      },
+      "phosphorite": {
+        "surface": {"weights": {"geochemistry": 80, "geology": 20}, "minimum_coverage": 60, "minimum_families": 2},
+        "subsurface": {"weights": {"assay": 60, "geology": 25, "core": 15}, "minimum_coverage": 65, "minimum_families": 2}
+      },
+      "manganese": {
+        "surface": {"weights": {"geochemistry": 80, "geology": 20}, "minimum_coverage": 60, "minimum_families": 2},
+        "subsurface": {"weights": {"assay": 60, "geology": 25, "core": 15}, "minimum_coverage": 65, "minimum_families": 2}
+      },
+      "rare_earth": {
+        "surface": {"weights": {"geochemistry": 80, "geology": 20}, "minimum_coverage": 60, "minimum_families": 2},
+        "subsurface": {"weights": {"assay": 60, "geology": 25, "core": 15}, "minimum_coverage": 65, "minimum_families": 2}
+      }
+    }
+  }
 }

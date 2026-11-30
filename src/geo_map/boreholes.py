@@ -34,14 +34,16 @@ def point(hole: dict[str, Any], measured_depth_m: float) -> tuple[float, float, 
     return hole["x_m"] + dx * measured_depth_m, hole["y_m"] + dy * measured_depth_m, dz * measured_depth_m
 
 
-def validate_trajectory(hole: dict[str, Any], dimensions: dict[str, Any]) -> None:
+def validate_trajectory(hole: dict[str, Any], dimensions: dict[str, Any], *, collar_depth: float = 0.) -> None:
     """Endpoints suffice to check a straight line against the rectangular map."""
     if not (0 <= hole["x_m"] < dimensions["width_m"] and 0 <= hole["y_m"] < dimensions["height_m"]):
         raise ValueError(f"{hole['hole_id']}: устье скважины выходит за границы карты")
     end = point(hole, hole["depth_m"])
-    for coordinate, limit in zip(end, (dimensions["width_m"], dimensions["height_m"], dimensions["depth_m"])):
+    for coordinate, limit in zip(end[:2], (dimensions["width_m"], dimensions["height_m"])):
         if not -1e-9 <= coordinate <= limit + 1e-9:
             raise ValueError(f"{hole['hole_id']}: траектория скважины выходит за границы карты")
+    if collar_depth + end[2] > dimensions["depth_m"] + 1e-9:
+        raise ValueError(f"{hole['hole_id']}: траектория скважины выходит за границы карты")
 
 
 def collar_bounds(dimensions: dict[str, Any], length: float, angles: dict[str, Any]) -> tuple[tuple[float, float], tuple[float, float]]:
@@ -115,9 +117,9 @@ class SurfaceGeometry:
             raise TerrainTrajectoryError(f"{hole['hole_id']}: траектория выходит над поверхностью рельефа")
 
     def validate(self, hole):
-        validate_trajectory(hole, self.dimensions)
         collar_depth = self.collar_depth(hole)
         self.check_bottom(hole, collar_depth, hole['depth_m'])
+        validate_trajectory(hole, self.dimensions, collar_depth=collar_depth)
         # Depth increases monotonically. The shallowest point in each crossed
         # column suffices to check its constant surface elevation.
         for start, _, column in horizontal_sections(hole, self.dimensions, 0., hole['depth_m']):

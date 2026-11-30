@@ -505,6 +505,14 @@ if (!observations) {
       proofFilter.value='prospective';proofFilter.fire('change');
       assert.doesNotMatch(svg.innerHTML, /data-voxel=/);
       assert.equal((svg.innerHTML.match(/data-prospect=/g)||[]).length,prospects.reduce((sum,a)=>sum+a.surface_cells.length,0));
+      if (model.prospect_fusion?.surface_fields?.length) {
+        proofFilter.value = 'surface_index'; proofFilter.fire('change');
+        assert.doesNotMatch(svg.innerHTML, /data-voxel=/);
+        assert.doesNotMatch(svg.innerHTML, /data-prospect=/);
+        assert.equal((svg.innerHTML.match(/data-surface-score=/g)||[]).length, model.dimensions.width_cells*model.dimensions.height_cells);
+        assert.match(get('reconstructionLegend').innerHTML, /Нет данных/);
+        assert.match(get('reconstructionLegend').innerHTML, /не вероятность/);
+      }
       proofFilter.value = 'all'; proofFilter.fire('change');
       assert.equal(svg.innerHTML, volume);
       if(model.summary.forecast_mineral_cells>0) assert.match(svg.innerHTML, /data-support="3"/);
@@ -549,7 +557,7 @@ if (!observations) {
       ]);
       assert.equal((get('prospectiveAreaList').innerHTML.match(/data-prospect-row=/g)||[]).length,prospects.length);
       const prospectHeader = html.match(/<thead><tr>((?:(?!<\/thead>)[\s\S])*?)<\/tr><\/thead><tbody id="prospectiveAreaList">/)[1];
-      assert.deepEqual([...prospectHeader.matchAll(/<th>(.*?)<\/th>/g)].map(match=>match[1]), ['Участок','X / Y, м','Совпавшие семейства / индекс','Площадь проекции, м²','Наблюдения']);
+      assert.deepEqual([...prospectHeader.matchAll(/<th>(.*?)<\/th>/g)].map(match=>match[1]), ['Участок','X / Y, м','Поддержка / индекс','Площадь проекции, м²','Наблюдения']);
       for(const row of get('prospectiveAreaList').innerHTML.matchAll(/<tr data-prospect-row="[^"]+">([\s\S]*?)<\/tr>/g)){
         assert.equal((row[1].match(/<td>/g)||[]).length,5);
       }
@@ -562,7 +570,7 @@ if (!observations) {
         assert.match(svg.innerHTML,new RegExp('data-prospect="'+area.prospect_id+'" data-active="true"'));
         assert.equal(get('reconstructionProspectDetail').classList.contains('hidden'),false);
         assert.match(get('reconstructionProspectDetail').textContent,/глубина и запасы не определены/);
-        if(area.assessment){assert.match(get('prospectiveAreaList').innerHTML,/Вклад совпавших признаков/);assert.match(get('prospectiveAreaList').innerHTML,/data-assessment-index=/);assert.match(get('reconstructionProspectDetail').textContent,/индекс/);}
+        if(area.assessment){assert.match(get('prospectiveAreaList').innerHTML,/Вклад признаков/);assert.match(get('prospectiveAreaList').innerHTML,/data-assessment-index=/);assert.match(get('reconstructionProspectDetail').textContent,/индекс/);}
         proofFilter.value='all';proofFilter.fire('change');get('tab-minerals').click();
       }
       if (model.mineral_zones.length) {

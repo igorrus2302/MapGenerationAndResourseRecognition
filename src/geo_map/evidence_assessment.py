@@ -40,6 +40,25 @@ def load_settings(settings=None):
         v=settings.get(key)
         if not isinstance(v,(int,float)) or isinstance(v,bool) or not math.isfinite(v) or not lower<=v<=upper:
             raise ValueError(f'Некорректные параметры распознавания: {key}')
+    fusion=settings.get('prospect_fusion')
+    if fusion is not None:
+        if not isinstance(fusion,dict) or fusion.get('mode') not in ('legacy','fusion'):
+            raise ValueError('Некорректный режим перспективности')
+        for key,names in [('surface_weights',('geochemistry','geology')),
+                          ('magnetic_surface_weights',('geochemistry','geology','magnetic')),
+                          ('subsurface_weights',('assay','geology','core')),
+                          ('magnetic_subsurface_weights',('assay','geology','core','magnetic'))]:
+            weights=fusion.get(key,{})
+            if set(weights)!=set(names) or any(not isinstance(v,(int,float)) or isinstance(v,bool) or not math.isfinite(v) or v<=0 for v in weights.values()) or not math.isclose(sum(weights.values()),100):
+                raise ValueError(f'Некорректные веса перспективности: {key}')
+        for key,lo,hi in [('surface_threshold',0,100),('subsurface_threshold',0,100),
+                          ('minimum_signal',0,1),('surface_radius_factor',.25,3),
+                          ('maximum_surface_fraction',.001,1),('local_neighbors',4,50)]:
+            v=fusion.get(key)
+            if not isinstance(v,(int,float)) or isinstance(v,bool) or not math.isfinite(v) or not lo<=v<=hi or (key=='local_neighbors' and not isinstance(v,int)):
+                raise ValueError(f'Некорректный параметр перспективности: {key}')
+        from .prospect_profiles import resolve_profiles
+        resolve_profiles(fusion)
     return settings
 
 
@@ -272,3 +291,24 @@ def prospect_assessment(rows, score, coverage_count):
     return {'kind':'prospect_evidence_index','score':round(score,2),'level':_band(score),
             'independent_support_families':coverage_count,
             'components':rows,'interpretation':'2d_screening_index_not_probability'}
+
+
+def fusion_assessment(components):
+    """Combine bounded evidence with explicit coverage and contradictory measurements."""
+    rows = []
+    for c in components:
+        support = c['support']
+        conflict = clamp(c.get('contradiction', 0.)) if support is not None else 0.
+        value = clamp(support) if support is not None else 0.
+        status = ('missing' if support is None else 'contradicting' if conflict > value
+                  else 'supporting' if value > 0 else 'neutral')
+        rows.append({**c, 'support': None if support is None else round(value, 5),
+                     'contradiction': round(conflict, 5), 'status': status,
+                     'points': round(c['weight'] * value, 5),
+                     'penalty_points': round(c['weight'] * conflict, 5)})
+    weight = max(1., sum(c['weight'] for c in rows))
+    score = round(100 * clamp(sum(c['points']-c['penalty_points'] for c in rows)/weight), 2)
+    return {'kind': 'fusion_evidence_index', 'score': score, 'level': _band(score),
+            'coverage_score': round(100 * sum(c['weight'] for c in rows if c['support'] is not None)/weight, 2),
+            'independent_support_families': sum(c['status']=='supporting' for c in rows),
+            'components': rows, 'interpretation': 'heuristic_index_not_probability'}

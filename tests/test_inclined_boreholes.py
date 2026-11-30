@@ -217,6 +217,37 @@ class InclinedBoreholeTests(unittest.TestCase):
         for h in bundle['tables']['borehole_collars']:
             surface.validate({**h,'depth_m':h['total_depth_m']})
 
+    def test_bottom_mode_uses_local_elevation_and_preserves_all_intervals(self):
+        self.stepped_terrain(first=8.,second=-4.)
+        self.config['drilling']={'layout':'grid','hole_count':2,'depth_mode':'to_bottom','depth_m':16,
+                                 'sample_length_m':5,'dip_deg':-90}
+        self.config['downhole_magnetic']={'enabled':True,'interval_m':2}
+        result=self.generate();self.assertEqual(result['plan']['depth_mode'],'to_bottom')
+        tables=result['tables'];holes=tables['borehole_collars']
+        self.assertEqual([h['total_depth_m'] for h in holes],[38.,26.])
+        for h in holes:
+            self.assertAlmostEqual(point(h,h['total_depth_m'])[2]-h['collar_elevation_m'],30.)
+            for name in ('borehole_lithology','borehole_assays','downhole_properties','downhole_magnetic'):
+                rows=[r for r in tables[name] if r['hole_id']==h['hole_id']]
+                self.assertTrue(rows)
+                self.assertAlmostEqual(max(r['to_m'] for r in rows),h['total_depth_m'])
+
+    def test_bottom_mode_steepens_automatic_trajectory_for_small_map(self):
+        self.stepped_terrain(first=8.,second=-4.)
+        self.config['drilling']={'layout':'grid','hole_count':3,'depth_mode':'to_bottom','depth_m':300,
+                                'sample_length_m':5,'orientations':[{'dip_deg':-60,'azimuth_deg':90}]}
+        result=self.generate();self.assertEqual(result['summary']['hole_count'],3)
+        self.assertTrue(result['plan']['angle_adjustments'])
+        for h in result['tables']['borehole_collars']:
+            x,y,z=point(h,h['total_depth_m'])
+            self.assertAlmostEqual(z-h['collar_elevation_m'],30.)
+            self.assertTrue(-1e-6<=x<=20+1e-6 and -1e-6<=y<=10+1e-6)
+            self.assertLessEqual(h['dip_deg'],-60)
+
+    def test_bottom_mode_rejects_infeasible_manual_direction(self):
+        self.config['drilling']['depth_mode']='to_bottom'
+        with self.assertRaises(TerrainTrajectoryError):self.generate()
+
     def test_impossible_automatic_geometry_fails_explicitly_instead_of_shortening(self):
         self.stepped_terrain(first=-10.,second=-10.)
         self.config['drilling']={'layout':'grid','hole_count':1,'depth_m':30,'sample_length_m':5,'dip_deg':-90}

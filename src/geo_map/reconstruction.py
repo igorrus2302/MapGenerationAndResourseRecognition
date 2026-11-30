@@ -167,10 +167,10 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
 
     # Establish vertical coverage from actual survey elevations and drilled paths.
     elevations = [p[2] for p in elevation_points] or [0.]
-    top = math.ceil(max(elevations) / 10) * 10
+    top = math.ceil(round(max(elevations), 8) / 10) * 10
     lower = elevations + [collar(h) - borehole_point(h, h['total_depth_m'])[2] for h in holes.values()]
     lower += [min(elevations) - t.get('depth_m', 2.) for t in trenches.values()]
-    bottom = min(top - 10, math.floor(min(lower) / 10) * 10)
+    bottom = min(top - 10, math.floor(round(min(lower), 8) / 10) * 10)
     nx = max(1, min(60, max(4, math.ceil(width / 25))))
     ny = max(1, min(60, max(4, math.ceil(height / 25))))
     nz = max(1, min(100, math.ceil((top-bottom) / 10)))

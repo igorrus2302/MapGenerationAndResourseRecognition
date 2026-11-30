@@ -53,6 +53,29 @@ class ExtendedObservationTests(unittest.TestCase):
     def generate(self, seed=1):
         return generate_observations(self.truth, self.config, seed=seed)
 
+    def test_automatic_trench_length_fits_small_map_and_noisy_endpoints_stay_inside(self):
+        self.config['ideal']=False
+        self.config['trenches'].update(layout='grid',trench_count=2,length_m=300,azimuth_deg=270,position_sigma_m=100)
+        result=self.generate();tables=result['tables']
+        self.assertEqual(len(tables['trenches']),2)
+        for row in tables['trenches']:
+            self.assertAlmostEqual(row['surveyed_length_m'],20.)
+            self.assertTrue(0<=row['start_x_m']<=20 and 0<=row['end_x_m']<=20)
+            self.assertTrue(0<=row['start_y_m']<=10 and 0<=row['end_y_m']<=10)
+            self.assertAlmostEqual(math.hypot(row['end_x_m']-row['start_x_m'],row['end_y_m']-row['start_y_m']),20.)
+            samples=[s for s in tables['trench_samples'] if s['trench_id']==row['trench_id']]
+            self.assertTrue(all(s['to_m']<=row['surveyed_length_m'] for s in samples))
+
+    def test_automatic_trench_depth_respects_local_rock_thickness(self):
+        self.truth['cells'][0].update(surface_elevation_m=-29.5,mineralization=[],intervals=[{
+            'from_depth_m':29.5,'to_depth_m':30.,'rock_id':'a','properties':{'density_g_cm3':2.,'porosity_percent':10.}}])
+        self.config['surface_geochemistry']['enabled']=False
+        self.config['drilling']={'layout':'grid','hole_count':2,'depth_mode':'to_bottom','depth_m':10,'sample_length_m':5}
+        self.config['trenches'].update(layout='grid',trench_count=1,length_m=20,azimuth_deg=90,depth_m=2)
+        tables=self.generate()['tables']
+        self.assertEqual(tables['trenches'][0]['depth_m'],.5)
+        self.assertTrue(all(0<=r['sampling_depth_from_m']<r['sampling_depth_to_m']<=.5 for r in tables['trench_samples']))
+
     def test_terrain_survey_classifies_measured_profile_and_exports_records(self):
         truth = small_map()
         heights = (4, 4, 9, 4, 4, 4, -1, 4, 4)

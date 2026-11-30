@@ -32,7 +32,9 @@ def evaluate_saved(run_dir, catalog):
     recognition_path=run_dir/'recognition.json'
     if recognition_path.is_file() and read_json(recognition_path).get('reconstructed_map')!=model:
         raise ValueError('recognition.json и reconstructed_map.json относятся к разным версиям результата')
-    result=evaluate_map(truth,model,catalog)
+    observations_path=run_dir/'observations/observations.json'
+    observations=read_json(observations_path) if observations_path.is_file() else None
+    result=evaluate_map(truth,model,catalog,observations=observations)
     result['observation_seed']=manifest.get('observation_seed')
     result['source']={'kind':'saved_expedition','run_directory':str(run_dir.resolve()),
         'map_sha256':digest(truth_path),'reconstructed_map_sha256':digest(model_path),
@@ -65,7 +67,7 @@ def run_series(args,catalog):
             stage='recognition'
             recognized=recognize_deposits(observations,catalog,rock_catalog=rocks,assessment_settings=assessment,resource_settings=resource_settings)
             stage='evaluation'
-            result=evaluate_map(truth,recognized['reconstructed_map'],catalog)
+            result=evaluate_map(truth,recognized['reconstructed_map'],catalog,observations=observations)
         except ValueError as error:
             failures.append({'map_seed':map_seed,'observation_seed':observation_seed,'stage':stage,
                              'error':str(error),'config_sha256':fingerprints})

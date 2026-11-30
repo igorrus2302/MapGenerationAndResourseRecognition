@@ -632,6 +632,7 @@ WORKSPACE_SCRIPT = r'''
         refreshFieldMethodRecords();page=0;renderTable();
       };
       renderRecognition(RECOGNITION_DATA);
+      if(observations.recognition_stale&&!RECOGNITION_DATA)markRecognitionStale();
     })(OBSERVATION_DATA ?? MANUAL_OBSERVATION_DATA);
 '''
 

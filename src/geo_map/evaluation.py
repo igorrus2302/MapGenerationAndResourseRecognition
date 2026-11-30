@@ -91,7 +91,7 @@ def _truth_segments(rows, rock_intervals):
         yield lo,hi,density,grade
 
 
-def evaluate_map(truth, reconstructed, mineral_catalog):
+def evaluate_map(truth, reconstructed, mineral_catalog, *, observations=None):
     """Return per-mineral and cumulative-stage metrics in physical units."""
     if truth.get('map_kind')!='synthetic_ground_truth':raise ValueError('Нужна истинная синтетическая карта')
     if reconstructed.get('data_kind')!='reconstructed_geological_map' or reconstructed.get('grid_order')!='z_y_x':
@@ -255,7 +255,7 @@ def evaluate_map(truth, reconstructed, mineral_catalog):
     true_types={m['mineral_id'] for m in minerals if m['stages']['all']['truth_m3']>0}
     predicted_types={m['mineral_id'] for m in minerals if m['stages']['all']['predicted_m3']>0}
     projected_remaining=max(0.,truth_projected-known_overlap)
-    return {'schema_version':'1.1','data_kind':'recognition_quality_evaluation','map_seed':truth.get('seed'),
+    result = {'schema_version':'1.1','data_kind':'recognition_quality_evaluation','map_seed':truth.get('seed'),
             'campaign':reconstructed.get('campaign',{}),
             'dimensions':{'truth':td,'reconstructed':rd},
             'methodology':{'spatial_metrics':'exact_intersection_of_interval_prisms_and_reconstructed_voxels',
@@ -273,6 +273,10 @@ def evaluate_map(truth, reconstructed, mineral_catalog):
             'prospective_areas':{'count':len(reconstructed.get('prospective_areas',[])),
                 'truth_projection_m2':truth_projected,'truth_projection_already_in_known_columns_m2':known_overlap,
                 'metrics':overlap_metrics(projected_remaining,len(prospective)*dx*dy,prospect_overlap,unit='m2')}}
+    if observations is not None:
+        from .miss_diagnostics import diagnose_deposits
+        result['deposit_diagnostics'] = diagnose_deposits(truth, reconstructed, mineral_catalog, observations)
+    return result
 
 
 def _distribution(values):

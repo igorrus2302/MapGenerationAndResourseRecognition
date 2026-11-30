@@ -11,7 +11,7 @@ from .boreholes import direction as borehole_direction
 from .generator import _fault_signed_distance_m
 from .geophysical_observations import GEOPHYSICAL_PREFIXES, GEOPHYSICAL_TABLE_FIELDS, GEOPHYSICAL_TABLES, point_geojson
 from .geophysics import CHANNELS
-from .observation_tools import TruthSampler, _number, _rng, measure_grade, surface_grid_shape
+from .observation_tools import TruthSampler, _number, _rng, measure_grade, surface_grid_shape, bounded_position
 
 
 EXTRA_TABLE_FIELDS = {
@@ -270,12 +270,17 @@ def _trench_paths(dimensions: dict[str, Any], config: dict[str, Any]) -> list[di
     angle = _number(config.get("azimuth_deg", 90), "trenches.azimuth_deg")
     if angle >= 360:
         raise ValueError("Азимут траншей должен лежать в [0, 360)")
-    dx, dy = length / 2 * math.sin(math.radians(angle)), length / 2 * math.cos(math.radians(angle))
+    vx, vy = math.sin(math.radians(angle)), math.cos(math.radians(angle))
+    vx, vy = (0. if abs(v) < 1e-15 else v for v in (vx, vy))
     result = []
     for index in range(count):
         cx, cy = dimensions["width_m"] / 2, (index + .5) * dimensions["height_m"] / count
-        result.append({"trench_id": f"TR-{index + 1:03d}", "start_x_m": cx - dx, "start_y_m": cy - dy,
-                       "end_x_m": cx + dx, "end_y_m": cy + dy})
+        # On a smaller rectangle the automatic trench length is a maximum.
+        actual = min(length, 2*min(cx, dimensions['width_m']-cx)/abs(vx) if vx else math.inf,
+                     2*min(cy, dimensions['height_m']-cy)/abs(vy) if vy else math.inf)
+        dx, dy = actual*vx/2, actual*vy/2
+        result.append({"trench_id": f"TR-{index + 1:03d}", "start_x_m": min(dimensions['width_m'],max(0.,cx-dx)), "start_y_m": min(dimensions['height_m'],max(0.,cy-dy)),
+                       "end_x_m": min(dimensions['width_m'],max(0.,cx+dx)), "end_y_m": min(dimensions['height_m'],max(0.,cy+dy))})
     return result
 
 
@@ -328,7 +333,7 @@ def _surface_observations(truth: dict[str, Any], config: dict[str, Any], seed: i
                 continue
             raise ValueError(f"{sample_id}: интервал почвенной пробы должен находиться в soil")
         rng = _rng(seed, "surface-position", sample_id)
-        observed_x, observed_y = round(x + rng.gauss(0, sigma), 6), round(y + rng.gauss(0, sigma), 6)
+        observed_x, observed_y = bounded_position(x + rng.gauss(0, sigma), y + rng.gauss(0, sigma), truth["dimensions"])
         grades = {analyte["analyte"]: model.grade(x, y, analyte) for analyte in settings["analytes"]}
         sources[sample_id] = {"source": "surface", "grades": grades, "analytes": settings["analytes"]}
         for analyte in settings["analytes"]:
@@ -392,8 +397,9 @@ def _survey_positions(dimensions, settings, seed, prefix, error_key, sigma):
         x, y = point["x_m"], point["y_m"]
         rng = _rng(seed, error_key, identifier) if sigma else None
         offset_x, offset_y = (rng.gauss(0, sigma), rng.gauss(0, sigma)) if rng else (0, 0)
+        observed_x, observed_y = bounded_position(x + offset_x, y + offset_y, dimensions)
         points.append({"observation_id": identifier, "position": [x, y],
-                       "x_m": round(x + offset_x, 6), "y_m": round(y + offset_y, 6)})
+                       "x_m": observed_x, "y_m": observed_y})
     return points
 
 
@@ -505,19 +511,31 @@ def _trench_observations(truth: dict[str, Any], config: dict[str, Any], seed: in
                          sources: dict[str, Any], append: Callable) -> int:
     settings, sampler = config["trenches"], TruthSampler(truth)
     rocks = {rock["id"]: rock for rock in truth["rocks"]}
-    depth, height = settings["depth_m"], settings["sampling_height_m"]
     sigma = 0 if config.get("ideal") else settings.get("position_sigma_m", 0)
     missing = 0
     for path in _trench_paths(truth["dimensions"], settings):
         identifier, length = path["trench_id"], _path_length(path)
+        # A shallow trench must also fit the rock thickness below the local
+        # surface, not merely the nominal depth of the global rectangle.
+        path_parts = _path_parts(path, 0, length, truth['dimensions']['cell_size_m'])
+        thicknesses = [truth['dimensions']['depth_m']+sampler.column(x,y).get('surface_elevation_m',0)
+                       for _,_,x,y in path_parts]
+        depth = min(settings['depth_m'], min(thicknesses))
+        if depth <= 0 or (settings.get('layout') == 'manual' and depth < settings['depth_m']):
+            raise ValueError(f'{identifier}: заданная траншея выходит ниже дна модели')
+        height = min(settings['sampling_height_m'], depth)
         rng = _rng(seed, "trench-position", identifier)
         dx, dy = rng.gauss(0, sigma), rng.gauss(0, sigma)
+        # Translate both ends together; do not distort the measured length.
+        dims = truth['dimensions']
+        dx = max(-min(path['start_x_m'], path['end_x_m']), min(dx, dims['width_m']-max(path['start_x_m'], path['end_x_m'])))
+        dy = max(-min(path['start_y_m'], path['end_y_m']), min(dy, dims['height_m']-max(path['start_y_m'], path['end_y_m'])))
         append("trenches", trench_id=identifier, start_x_m=round(path["start_x_m"] + dx, 6),
                start_y_m=round(path["start_y_m"] + dy, 6), end_x_m=round(path["end_x_m"] + dx, 6),
                end_y_m=round(path["end_y_m"] + dy, 6), depth_m=depth, width_m=settings["width_m"],
                surveyed_length_m=length, position_uncertainty_m=sigma, trench_status="completed", survey_date=config["date"])
         logs = []
-        for left, right, x, y in _path_parts(path, 0, length, truth["dimensions"]["cell_size_m"]):
+        for left, right, x, y in path_parts:
             floor = depth - min(1e-7, depth / 2)
             rock_id = sampler.segments(x, y, floor, depth)[-1]["rock_id"]
             if logs and logs[-1][2] == rock_id:

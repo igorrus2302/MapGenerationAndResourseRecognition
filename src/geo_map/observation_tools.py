@@ -51,6 +51,12 @@ def surface_grid_shape(dimensions: dict[str, Any], count: int) -> tuple[int, int
     return columns, math.ceil(count / columns)
 
 
+def bounded_position(x, y, dimensions):
+    """Keep a noisy reported point within the local survey rectangle."""
+    return tuple(round(max(0., min(value, limit)), 6) for value, limit in
+                 ((x, dimensions['width_m']), (y, dimensions['height_m'])))
+
+
 class TruthSampler:
     """Internal sampler. None of its source records are exported as observations."""
 
@@ -97,9 +103,9 @@ class TruthSampler:
         """Split a straight core exactly at XY cells, rock and mineral boundaries."""
         if not 0 <= from_m < to_m <= hole["depth_m"]:
             raise ValueError("Недопустимый интервал вдоль ствола скважины")
-        validate_trajectory(hole, self.dimensions)
         _, _, dz = direction(hole)
         collar_depth = self.surface.collar_depth(hole)
+        validate_trajectory(hole, self.dimensions, collar_depth=collar_depth)
         self.surface.check_bottom(hole, collar_depth, to_m)
         result = []
         for start, end, column in horizontal_sections(hole, self.dimensions, from_m, to_m):

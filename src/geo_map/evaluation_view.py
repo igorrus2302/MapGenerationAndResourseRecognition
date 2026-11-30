@@ -55,19 +55,24 @@ def _download(runs, summary, failures, filename):
 
 def render_current_report(run):
     summary=summarize_runs([run]);m=run['stages']['all']
+    from .miss_diagnostics import REASON_LABELS, hypothesis_label
+    missed=[d for d in run.get('deposit_diagnostics',[]) if d['reason']!='matched']
+    diagnostics=('<h3>Причины пропуска залежей</h3>'+_table(
+        ['Залежь','Ископаемое','Причина','Комплексный профиль','Совпадающая гипотеза'],
+        [[d['deposit_id'],d['name'],REASON_LABELS[d['reason']],'Есть' if d['profile_available'] else 'Нет',hypothesis_label(d)] for d in missed])) if missed else ''
     return ('<div class="evaluation-heading"><div><h2>Оценка текущей карты</h2></div>'
             +_download([run],summary,[],'quality_report_current.md')+'</div>'
             +'<p class="muted">Сравнение истинной и восстановленной моделей по объёму пространственного пересечения. Precision — доля корректно выделенного объёма, Recall — доля найденного истинного объёма, F1 — их гармоническое среднее, IoU — пересечение к объединению.</p>'
-            +_cards(m)+_stage_table(run['stages']))
+            +_cards(m)+_stage_table(run['stages'])+diagnostics)
 
 
-def render_quality_reports(truth, recognition, *, mineral_catalog=None, observation_seed=None):
+def render_quality_reports(truth, recognition, *, mineral_catalog=None, observation_seed=None, observations=None):
     """Evaluate only the current reconstruction for the offline viewer."""
     model=(recognition or {}).get('reconstructed_map')
     if not model:return ''
     try:
         catalog=mineral_catalog if mineral_catalog is not None else json.loads(DEFAULT_MINERALS.read_text(encoding='utf-8'))
-        current=evaluate_map(truth,model,catalog)
+        current=evaluate_map(truth,model,catalog,observations=observations)
         current['observation_seed']=observation_seed
         current_html=render_current_report(current)
     except (ValueError, KeyError, TypeError, OSError) as error:
