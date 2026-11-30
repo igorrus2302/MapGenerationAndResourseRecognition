@@ -9,10 +9,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from test_observations import campaign_config, small_map
-from geo_map.observations import (PRELIMINARY_TABLES, generate_observations,
+from geo_map.observations.observations import (PRELIMINARY_TABLES, generate_observations,
                                   generate_preliminary_observations, save_preliminary_observations,
                                   save_observations)
-from geo_map.workspace_server import expedition_input, serve_workspace
+from geo_map.web.workspace_server import expedition_input, serve_workspace
 
 
 class WorkspaceStagesTests(unittest.TestCase):
@@ -23,8 +23,8 @@ class WorkspaceStagesTests(unittest.TestCase):
         self.config["outcrops"] = {"enabled": True, "point_count": 2}
 
     def test_preliminary_stage_does_not_plan_or_generate_drilling(self):
-        with (patch("geo_map.observations._plan_holes") as plan,
-              patch("geo_map.observations.extend_campaign") as fieldwork):
+        with (patch("geo_map.observations.observations._plan_holes") as plan,
+              patch("geo_map.observations.observations.extend_campaign") as fieldwork):
             preliminary = generate_preliminary_observations(self.truth, self.config, seed=42)
         plan.assert_not_called()
         fieldwork.assert_not_called()
@@ -45,7 +45,7 @@ class WorkspaceStagesTests(unittest.TestCase):
     def test_fieldwork_uses_exact_preliminary_records_without_resampling(self):
         preliminary = generate_preliminary_observations(self.truth, self.config, seed=42)
         expected = generate_observations(self.truth, self.config, seed=42)
-        with patch("geo_map.observations.survey_preliminary", side_effect=AssertionError("Repeated survey")):
+        with patch("geo_map.observations.observations.survey_preliminary", side_effect=AssertionError("Repeated survey")):
             actual = generate_observations(self.truth, self.config, seed=42, preliminary_tables=preliminary["tables"])
         self.assertEqual(expected, actual)
         self.assertGreater(actual["summary"]["hole_count"], 0)
@@ -155,8 +155,8 @@ class WorkspaceStagesTests(unittest.TestCase):
                     page = json.loads(self.request("GET", "/")[1])
                     test.assertEqual(page["recognition"], {"reconstructed_map": {"test": True}})
 
-            with (patch("geo_map.workspace_server.ThreadingHTTPServer", FakeServer),
-                  patch("geo_map.workspace_server.build_viewer", side_effect=viewer)):
+            with (patch("geo_map.web.workspace_server.ThreadingHTTPServer", FakeServer),
+                  patch("geo_map.web.workspace_server.build_viewer", side_effect=viewer)):
                 serve_workspace(self.truth, self.config, 42, preliminary, expedition, recognize,
                                 open_browser=False, output_directory=root)
 

@@ -10,10 +10,10 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'src'))
-from geo_map.evidence_assessment import load_settings
-from geo_map.miss_diagnostics import diagnose_deposits
-from geo_map.prospect_profiles import is_ordinary_rule
-from geo_map.recognition import recognize_deposits
+from geo_map.recognition.evidence_assessment import load_settings
+from geo_map.evaluation.miss_diagnostics import diagnose_deposits
+from geo_map.recognition.prospect_profiles import is_ordinary_rule
+from geo_map.recognition.recognition import recognize_deposits
 
 
 def read(path):

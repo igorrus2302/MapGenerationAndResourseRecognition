@@ -12,9 +12,9 @@ from itertools import combinations
 from statistics import median
 from typing import Any
 
-from .boreholes import point as borehole_point
+from ..geology.boreholes import point as borehole_point
 from .evidence_assessment import zone_assessment, load_settings, sample_quality, duplicate_quality
-from .geophysical_observations import geophysical_rows
+from ..observations.geophysical_observations import geophysical_rows
 from .recognition_geometry import forecast_extensions
 from .recognition_boundaries import reconstruct_boundaries, connected_to_measurements
 from .prospect_profiles import is_ordinary_rule

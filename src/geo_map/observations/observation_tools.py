@@ -8,7 +8,7 @@ import math
 import random
 from typing import Any
 
-from .boreholes import direction, validate_trajectory, horizontal_sections, SurfaceGeometry, trace_edges as _trace_edges
+from ..geology.boreholes import direction, validate_trajectory, horizontal_sections, SurfaceGeometry, trace_edges as _trace_edges
 
 
 def measure_grade(value: float, analyte: dict[str, Any], noise: dict[str, Any], seed: int,

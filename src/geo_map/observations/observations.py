@@ -11,7 +11,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from .boreholes import collar_bounds, direction, orientation, validate_trajectory
+from ..geology.boreholes import collar_bounds, direction, orientation, validate_trajectory
 from .downhole_gamma import DEFAULT_SETTINGS as GAMMA_LOG_DEFAULTS, DownholeGammaLogger, TABLE_FIELDS as GAMMA_LOG_FIELDS, validate_gamma_logging
 from .downhole_magnetic import DEFAULT_SETTINGS as MAGNETIC_LOG_DEFAULTS, DownholeMagneticLogger, TABLE_FIELDS as MAGNETIC_LOG_FIELDS, validate_magnetic_logging
 from .drilling_plan import DEFAULT_RANDOM_FRACTION, finish_at_bottom, target_boreholes, validate_or_repair_holes
@@ -360,7 +360,7 @@ def generate_observations(truth_map: dict[str, Any], config: dict[str, Any], see
             sample_count += 1
             panel = config['analytes']
             if bottom_mode and end > drilling['depth_m']:
-                from .prospect_profiles import ORDINARY_COMPONENTS
+                from ..recognition.prospect_profiles import ORDINARY_COMPONENTS
                 ordinary = set(ORDINARY_COMPONENTS.values())
                 panel = [a for a in panel if (a['analyte'], a['unit']) in ordinary]
             sample = sampler.sample_borehole(hole, start, end, panel)

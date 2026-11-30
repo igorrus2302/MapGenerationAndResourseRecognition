@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 
-from .geophysics import local_magnetic_response
+from ..geology.geophysics import local_magnetic_response
 from .observation_tools import _number, _rng
 
 TABLE_NAME = "downhole_magnetic"

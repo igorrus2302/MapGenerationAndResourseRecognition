@@ -8,10 +8,10 @@ from copy import deepcopy
 from pathlib import Path
 
 from test_observations import campaign_config, small_map
-from geo_map.observations import generate_observations, generate_preliminary_observations
-from geo_map.viewer import _manual_observation_bundle
-from geo_map.server_import import import_observation_file
-from geo_map.observation_documents import (export_observation_documents,write_field_report,
+from geo_map.observations.observations import generate_observations, generate_preliminary_observations
+from geo_map.web.viewer import _manual_observation_bundle
+from geo_map.data_exchange.server_import import import_observation_file
+from geo_map.data_exchange.observation_documents import (export_observation_documents,write_field_report,
     write_laboratory_certificate,read_field_report,read_laboratory_certificate)
 
 
@@ -112,8 +112,8 @@ class ServerWorkspaceImportTests(unittest.TestCase):
     def test_server_persists_and_rejects_without_recalculating(self):
         from unittest.mock import patch
         from urllib.parse import urlencode
-        from geo_map.workspace_server import serve_workspace
-        from geo_map.observations import (save_observations,save_preliminary_observations,PRELIMINARY_TABLES)
+        from geo_map.web.workspace_server import serve_workspace
+        from geo_map.observations.observations import (save_observations,save_preliminary_observations,PRELIMINARY_TABLES)
         truth=small_map();config=campaign_config();config['terrain_survey']={'enabled':True,'point_count':2}
         test=self;calls=[]
         with tempfile.TemporaryDirectory() as tmp:
@@ -194,8 +194,8 @@ class ServerWorkspaceImportTests(unittest.TestCase):
                     test.assertEqual(json.loads((out/'reconstructed_map.json').read_text())['hole_count'],
                                      len(updated['tables']['borehole_collars']))
                     page=json.loads(self.request('GET','/')[1]);test.assertIsNotNone(page['recognition'])
-            with (patch('geo_map.workspace_server.ThreadingHTTPServer',FakeServer),
-                  patch('geo_map.workspace_server.build_viewer',side_effect=viewer)):
+            with (patch('geo_map.web.workspace_server.ThreadingHTTPServer',FakeServer),
+                  patch('geo_map.web.workspace_server.build_viewer',side_effect=viewer)):
                 serve_workspace(truth,config,17,collect,expedition,recognize,open_browser=False,output_directory=out)
 
 

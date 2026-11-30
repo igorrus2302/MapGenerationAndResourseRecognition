@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 
-from .observation_tools import surface_grid_shape
+from ..observations.observation_tools import surface_grid_shape
 
 
 def survey_radius(campaign, planned_points):

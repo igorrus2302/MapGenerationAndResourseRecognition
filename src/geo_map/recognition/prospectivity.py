@@ -9,7 +9,7 @@ import math
 from collections import defaultdict, deque
 from itertools import combinations
 
-from .boreholes import point as borehole_point
+from ..geology.boreholes import point as borehole_point
 from .evidence_assessment import prospect_component, prospect_assessment, load_settings
 from .recognition_spatial import survey_radius
 

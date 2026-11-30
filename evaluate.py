@@ -11,8 +11,8 @@ from time import monotonic
 PROJECT_ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(PROJECT_ROOT/'src'))
 
-from geo_map.evaluation import evaluate_map
-from geo_map.evaluation_report import write_reports
+from geo_map.evaluation.evaluation import evaluate_map
+from geo_map.evaluation.evaluation_report import write_reports
 
 
 def read_json(path):
@@ -46,9 +46,9 @@ def evaluate_saved(run_dir, catalog):
 
 def run_series(args,catalog):
     from geo_map import generate_map,generate_observations,load_config,load_observation_config
-    from geo_map.evidence_assessment import load_settings
-    from geo_map.recognition import recognize_deposits
-    from geo_map.resource_estimates import load_resource_settings
+    from geo_map.recognition.evidence_assessment import load_settings
+    from geo_map.recognition.recognition import recognize_deposits
+    from geo_map.recognition.resource_estimates import load_resource_settings
     config=load_config(args.config,args.rocks,args.minerals)
     rocks=read_json(args.rocks);observations_config=load_observation_config(args.observations_config)
     assessment=load_settings(read_json(args.assessment_config))

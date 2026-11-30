@@ -11,9 +11,9 @@ from time import monotonic
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'src'))
 from geo_map import generate_map,generate_observations,load_config,load_observation_config
-from geo_map.evidence_assessment import load_settings
-from geo_map.evaluation import evaluate_map,overlap_metrics,_overlaps
-from geo_map.recognition import recognize_deposits
+from geo_map.recognition.evidence_assessment import load_settings
+from geo_map.evaluation.evaluation import evaluate_map,overlap_metrics,_overlaps
+from geo_map.recognition.recognition import recognize_deposits
 
 
 def projection_metrics(truth, model, selected, *, typed=False):

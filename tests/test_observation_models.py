@@ -8,9 +8,9 @@ from copy import deepcopy
 from pathlib import Path
 
 from test_observations import campaign_config, small_map
-from geo_map.observations import generate_observations, save_observations
-from geo_map.observation_models import SurfaceModel
-from geo_map.observation_tools import TruthSampler
+from geo_map.observations.observations import generate_observations, save_observations
+from geo_map.observations.observation_models import SurfaceModel
+from geo_map.observations.observation_tools import TruthSampler
 
 
 def extended_map() -> dict:

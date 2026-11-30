@@ -4,9 +4,9 @@ import unittest
 from copy import deepcopy
 
 from test_observations import ROOT, campaign_config, small_map
-from geo_map.evidence_assessment import EvidenceAssessment, load_settings, zone_assessment
-from geo_map.observations import generate_observations
-from geo_map.recognition import recognize_deposits
+from geo_map.recognition.evidence_assessment import EvidenceAssessment, load_settings, zone_assessment
+from geo_map.observations.observations import generate_observations
+from geo_map.recognition.recognition import recognize_deposits
 
 
 class EvidenceTests(unittest.TestCase):

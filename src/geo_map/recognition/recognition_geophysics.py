@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections import defaultdict
 from statistics import median
 
-from .geophysical_observations import geophysical_rows
-from .geophysics import CHANNELS
+from ..observations.geophysical_observations import geophysical_rows
+from ..geology.geophysics import CHANNELS
 from .recognition_spatial import index_points, nearest_point, survey_radius
 
 

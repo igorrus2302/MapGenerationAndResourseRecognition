@@ -12,7 +12,7 @@ from statistics import median
 from tempfile import NamedTemporaryFile
 from typing import Any
 
-from .boreholes import point as borehole_point
+from ..geology.boreholes import point as borehole_point
 from .evidence_assessment import EvidenceAssessment, assay_summary, load_settings, duplicate_quality
 from .reconstruction import reconstruct_map
 from .prospectivity import find_prospects, MIN_FAMILIES

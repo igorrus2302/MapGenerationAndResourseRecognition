@@ -4,12 +4,11 @@ from __future__ import annotations
 import base64
 import json
 from html import escape
-from pathlib import Path
 
-from .evaluation import METRICS, STAGES, STAGE_LABELS, evaluate_map, summarize_runs
-from .evaluation_report import render_report
+from ..evaluation.evaluation import METRICS, STAGES, STAGE_LABELS, evaluate_map, summarize_runs
+from ..evaluation.evaluation_report import render_report
 
-PROJECT_ROOT=Path(__file__).resolve().parents[2]
+from ..paths import PROJECT_ROOT
 DEFAULT_MINERALS=PROJECT_ROOT/'config/minerals.json'
 
 
@@ -55,7 +54,7 @@ def _download(runs, summary, failures, filename):
 
 def render_current_report(run):
     summary=summarize_runs([run]);m=run['stages']['all']
-    from .miss_diagnostics import REASON_LABELS, hypothesis_label
+    from ..evaluation.miss_diagnostics import REASON_LABELS, hypothesis_label
     missed=[d for d in run.get('deposit_diagnostics',[]) if d['reason']!='matched']
     diagnostics=('<h3>Причины пропуска залежей</h3>'+_table(
         ['Залежь','Ископаемое','Причина','Комплексный профиль','Совпадающая гипотеза'],

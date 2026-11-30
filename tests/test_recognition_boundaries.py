@@ -5,8 +5,8 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
-from geo_map.reconstruction import Grid
-from geo_map.recognition_boundaries import _sections, reconstruct_boundaries, connected_to_measurements
+from geo_map.recognition.reconstruction import Grid
+from geo_map.recognition.recognition_boundaries import _sections, reconstruct_boundaries, connected_to_measurements
 
 
 class BoundaryTests(unittest.TestCase):

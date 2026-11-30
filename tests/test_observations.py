@@ -11,8 +11,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from geo_map.observations import TABLE_FIELDS, TruthSampler, generate_observations, save_observations, with_magnetic_log_schema, _plan_holes
-from geo_map.viewer import build_viewer
+from geo_map.observations.observations import TABLE_FIELDS, TruthSampler, generate_observations, save_observations, with_magnetic_log_schema, _plan_holes
+from geo_map.web.viewer import build_viewer
 
 
 def small_map() -> dict:

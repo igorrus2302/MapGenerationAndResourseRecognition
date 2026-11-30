@@ -1,8 +1,8 @@
 """Controls shared by the preliminary and expedition observation sections."""
 
-from pathlib import Path
+from ..paths import PACKAGE_ROOT
 
-IMPORT_ENGINE = Path(__file__).with_name('observation_import.js').read_text(encoding='utf-8')
+IMPORT_ENGINE = (PACKAGE_ROOT / 'data_exchange/observation_import.js').read_text(encoding='utf-8')
 
 IMPORT_STYLES = r'''
     .import-panel { border:1px solid var(--line); border-left:3px solid var(--highlight); background:var(--paper); padding:14px; margin:14px 0; }

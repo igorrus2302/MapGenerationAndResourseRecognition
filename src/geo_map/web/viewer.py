@@ -8,9 +8,10 @@ from typing import Any
 
 from .evaluation_view import render_quality_reports
 from .expedition_view import WORKSPACE_PANELS, WORKSPACE_SCRIPT, WORKSPACE_STYLES, WORKSPACE_TABS
-from .geophysical_observations import GEOPHYSICAL_TABLES, LEGACY_GEOPHYSICAL_TABLE, split_legacy_geophysical_bundle
-from .observation_models import EXTRA_TABLE_FIELDS, prepare_preliminary_survey
-from .observations import TABLE_FIELDS, with_magnetic_log_schema
+from ..observations.geophysical_observations import GEOPHYSICAL_TABLES, LEGACY_GEOPHYSICAL_TABLE, split_legacy_geophysical_bundle
+from ..observations.observation_models import EXTRA_TABLE_FIELDS, prepare_preliminary_survey
+from ..observations.observations import TABLE_FIELDS, with_magnetic_log_schema
+from ..paths import PROJECT_ROOT
 
 HTML_TEMPLATE = r'''<!doctype html>
 <html lang="ru">
@@ -941,7 +942,7 @@ def build_viewer(data: dict[str, Any], path: str | Path, *, observations: dict[s
     public_observations = json.dumps(observations, ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("</", "<\\/")
     public_recognition = json.dumps(recognition, ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("</", "<\\/")
     if observation_config is None and observations is None:
-        config_path = Path(__file__).resolve().parents[2] / "config/observations.json"
+        config_path = PROJECT_ROOT / "config/observations.json"
         observation_config = json.loads(config_path.read_text(encoding="utf-8"))
     preliminary_plan = None
     if observation_config is not None and observations is None and not legacy_survey:
@@ -974,7 +975,7 @@ def build_viewer(data: dict[str, Any], path: str | Path, *, observations: dict[s
     reference_rocks = [{"id": rock["id"], "name": rock["name"], "color": rock["color"]}
                        for rock in data.get("rocks", [])]
     embedded_rocks = json.dumps(reference_rocks, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
-    workbook = Path(__file__).resolve().parents[2] / "templates/observations/manual/manual_observations.xlsx"
+    workbook = PROJECT_ROOT / "templates/observations/manual/manual_observations.xlsx"
     template_bytes = base64.b64encode(workbook.read_bytes()).decode("ascii") if workbook.is_file() else ""
     document_templates = {}
     for ext, name in (("docx", "field_report_template.docx"), ("pdf", "laboratory_certificate_template.pdf")):

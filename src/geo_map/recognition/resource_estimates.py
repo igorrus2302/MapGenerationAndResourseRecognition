@@ -9,6 +9,8 @@ import math
 from collections import defaultdict
 from typing import Any
 
+from ..paths import PROJECT_ROOT
+
 
 def _positive_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and math.isfinite(value) and value > 0
@@ -158,9 +160,8 @@ SUPPORT_NAMES = {2:'observed',1:'interpolated',3:'forecast'}
 
 def load_resource_settings(settings=None):
     import json
-    from pathlib import Path
     if settings is None:
-        settings=json.loads((Path(__file__).resolve().parents[2]/'config/resource_assessment.json').read_text(encoding='utf-8'))
+        settings=json.loads((PROJECT_ROOT/'config/resource_assessment.json').read_text(encoding='utf-8'))
     if not isinstance(settings,dict):raise ValueError('Настройки оценки ресурсов должны быть объектом')
     def finite(value):return isinstance(value,(int,float)) and not isinstance(value,bool) and math.isfinite(value)
     groups=settings.get('fill_factors',{})

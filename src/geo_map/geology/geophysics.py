@@ -6,7 +6,7 @@ import math
 from statistics import median
 from typing import Any
 
-from .observation_tools import _number
+from ..observations.observation_tools import _number
 
 
 CHANNELS = {

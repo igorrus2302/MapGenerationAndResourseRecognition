@@ -8,8 +8,8 @@ from copy import deepcopy
 from pathlib import Path
 
 from test_observations import ROOT, campaign_config, small_map
-from geo_map.observation_sources import BOREHOLE_SOURCE_TABLES, make_borehole_source
-from geo_map.observations import TABLE_FIELDS, generate_observations, save_observations
+from geo_map.observations.observation_sources import BOREHOLE_SOURCE_TABLES, make_borehole_source
+from geo_map.observations.observations import TABLE_FIELDS, generate_observations, save_observations
 
 
 class BoreholeSourceTests(unittest.TestCase):

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 
-from .geophysics import FIELD_DEFAULTS, local_gamma_response
+from ..geology.geophysics import FIELD_DEFAULTS, local_gamma_response
 from .observation_tools import _number, _rng
 
 

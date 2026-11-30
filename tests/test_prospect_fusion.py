@@ -3,9 +3,9 @@ from copy import deepcopy
 import unittest
 
 import test_prospectivity
-from geo_map.evidence_assessment import fusion_assessment, load_settings
-from geo_map.prospect_fusion import _signal_rows
-from geo_map.recognition import recognize_deposits
+from geo_map.recognition.evidence_assessment import fusion_assessment, load_settings
+from geo_map.recognition.prospect_fusion import _signal_rows
+from geo_map.recognition.recognition import recognize_deposits
 
 
 class FusionTests(unittest.TestCase):
@@ -87,7 +87,7 @@ class FusionTests(unittest.TestCase):
         self.assertFalse(self.run_model()['prospect_fusion']['subsurface_hypotheses'])
 
     def test_each_configured_profile_uses_its_own_analyte_and_host(self):
-        from geo_map.prospect_profiles import ORDINARY_COMPONENTS
+        from geo_map.recognition.prospect_profiles import ORDINARY_COMPONENTS
         self.f.well(dip=-60)
         profiles=self.settings['prospect_fusion']['profiles']
         self.assertEqual(set(profiles),set(ORDINARY_COMPONENTS))

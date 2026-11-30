@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import math
 
-from .boreholes import collar_bounds, direction, TerrainTrajectoryError
-from .geophysics import CHANNELS
-from .recognition_geophysics import detect_geophysical_anomalies
-from .recognition_spatial import add_indexed_point, index_points, nearest_point, survey_radius
+from ..geology.boreholes import collar_bounds, direction, TerrainTrajectoryError
+from ..geology.geophysics import CHANNELS
+from ..recognition.recognition_geophysics import detect_geophysical_anomalies
+from ..recognition.recognition_spatial import add_indexed_point, index_points, nearest_point, survey_radius
 
 
 DEFAULT_RANDOM_FRACTION = 0.4

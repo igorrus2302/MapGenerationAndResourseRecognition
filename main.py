@@ -16,11 +16,11 @@ from geo_map import (
     build_viewer, generate_map, generate_observations, load_config,
     load_observation_config, save_map, save_observations,
 )
-from geo_map.recognition import recognize_deposits, save_recognition
-from geo_map.geophysics import add_geophysical_fields
-from geo_map.observations import generate_preliminary_observations, save_preliminary_observations
-from geo_map.workspace_server import serve_workspace
-from geo_map.observation_documents import export_observation_documents
+from geo_map.recognition.recognition import recognize_deposits, save_recognition
+from geo_map.geology.geophysics import add_geophysical_fields
+from geo_map.observations.observations import generate_preliminary_observations, save_preliminary_observations
+from geo_map.web.workspace_server import serve_workspace
+from geo_map.data_exchange.observation_documents import export_observation_documents
 
 
 def parse_args() -> argparse.Namespace:

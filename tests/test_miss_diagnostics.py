@@ -3,7 +3,7 @@ import unittest
 from copy import deepcopy
 
 from test_evaluation import CATALOG, truth_for, model_for, zone
-from geo_map.evaluation import evaluate_map
+from geo_map.evaluation.evaluation import evaluate_map
 
 
 class MissDiagnosticsTests(unittest.TestCase):
@@ -64,8 +64,8 @@ class MissDiagnosticsTests(unittest.TestCase):
     def test_diagnostics_in_report_and_csv(self):
         import tempfile
         from pathlib import Path
-        from geo_map.evaluation_report import write_reports
-        from geo_map.evaluation_view import render_current_report
+        from geo_map.evaluation.evaluation_report import write_reports
+        from geo_map.web.evaluation_view import render_current_report
         report=evaluate_map(self.truth,self.model,CATALOG,observations=self.observations)
         self.assertIn('Причины пропуска залежей',render_current_report(report))
         with tempfile.TemporaryDirectory() as tmp:

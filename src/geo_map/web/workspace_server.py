@@ -16,10 +16,10 @@ from typing import Any, Callable
 from urllib.parse import urlsplit, parse_qs
 
 from .viewer import build_viewer, _manual_observation_bundle
-from .observations import PRELIMINARY_TABLES, TABLE_FIELDS, save_preliminary_observations, save_observations
-from .server_import import import_observation_file
-from .observation_documents import MAX_DOCUMENT_BYTES
-from .recognition import save_recognition
+from ..observations.observations import PRELIMINARY_TABLES, TABLE_FIELDS, save_preliminary_observations, save_observations
+from ..data_exchange.server_import import import_observation_file
+from ..data_exchange.observation_documents import MAX_DOCUMENT_BYTES
+from ..recognition.recognition import save_recognition
 
 
 def expedition_input(data: dict, config: dict, preliminary: dict | None, payload: dict | None) -> dict:

@@ -9,13 +9,13 @@ from copy import deepcopy
 from pathlib import Path
 
 from test_observations import ROOT, campaign_config, small_map
-from geo_map.boreholes import validate_trajectory
-from geo_map.geophysical_observations import GEOPHYSICAL_DIRECTORIES, GEOPHYSICAL_PREFIXES, GEOPHYSICAL_TABLES, load_geophysical_csv
-from geo_map.geophysics import add_geophysical_fields
-from geo_map.observations import generate_observations, save_observations
-from geo_map.recognition import recognize_deposits
-from geo_map.recognition_geophysics import DownholeMagneticEvidence
-from geo_map.recognition_spatial import survey_radius
+from geo_map.geology.boreholes import validate_trajectory
+from geo_map.observations.geophysical_observations import GEOPHYSICAL_DIRECTORIES, GEOPHYSICAL_PREFIXES, GEOPHYSICAL_TABLES, load_geophysical_csv
+from geo_map.geology.geophysics import add_geophysical_fields
+from geo_map.observations.observations import generate_observations, save_observations
+from geo_map.recognition.recognition import recognize_deposits
+from geo_map.recognition.recognition_geophysics import DownholeMagneticEvidence
+from geo_map.recognition.recognition_spatial import survey_radius
 
 
 class GeophysicsTests(unittest.TestCase):

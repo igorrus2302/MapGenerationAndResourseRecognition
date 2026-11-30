@@ -4,11 +4,11 @@ import unittest
 from copy import deepcopy
 
 from test_observations import ROOT,small_map,campaign_config
-from geo_map.observations import generate_observations
-from geo_map.recognition import recognize_deposits
-from geo_map.resource_estimates import (load_resource_settings,estimate_zone_resources,estimate_partial_zone_resources,
+from geo_map.observations.observations import generate_observations
+from geo_map.recognition.recognition import recognize_deposits
+from geo_map.recognition.resource_estimates import (load_resource_settings,estimate_zone_resources,estimate_partial_zone_resources,
     summarize_resources,estimate_local_density,grade_scenarios)
-from geo_map.evaluation import evaluate_map
+from geo_map.evaluation.evaluation import evaluate_map
 
 
 class ResourceAssessmentTests(unittest.TestCase):

@@ -9,8 +9,8 @@ from zipfile import ZIP_STORED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
-from geo_map.observations import TABLE_FIELDS
-from geo_map.observation_documents import FIELD_TABLES, LAB_TABLES, write_field_report, write_laboratory_certificate
+from geo_map.observations.observations import TABLE_FIELDS
+from geo_map.data_exchange.observation_documents import FIELD_TABLES, LAB_TABLES, write_field_report, write_laboratory_certificate
 
 DESTINATION = ROOT / 'templates/observations/manual'
 NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'

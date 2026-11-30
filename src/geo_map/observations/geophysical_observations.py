@@ -6,7 +6,7 @@ import csv
 import math
 from pathlib import Path
 
-from .geophysics import CHANNELS
+from ..geology.geophysics import CHANNELS
 
 
 GEOPHYSICAL_TABLES = {"magnetic": "magnetic_observations", "gamma": "gamma_observations"}

@@ -4,8 +4,8 @@ import unittest
 from copy import deepcopy
 
 from test_observations import ROOT, small_map, campaign_config
-from geo_map.observations import generate_observations
-from geo_map.recognition import recognize_deposits
+from geo_map.observations.observations import generate_observations
+from geo_map.recognition.recognition import recognize_deposits
 
 
 class ProspectivityTests(unittest.TestCase):
@@ -20,7 +20,7 @@ class ProspectivityTests(unittest.TestCase):
                        (112.5,37.5),(137.5,12.5),(162.5,12.5),(187.5,12.5)]
 
     def result(self):
-        from geo_map.evidence_assessment import load_settings
+        from geo_map.recognition.evidence_assessment import load_settings
         settings=deepcopy(load_settings())
         settings['prospect_fusion']['mode']='legacy'
         return recognize_deposits(self.bundle,self.catalog,assessment_settings=settings)['reconstructed_map']

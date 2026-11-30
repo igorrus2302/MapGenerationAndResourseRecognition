@@ -7,10 +7,10 @@ from copy import deepcopy
 from pathlib import Path
 
 from test_observations import ROOT,small_map,campaign_config
-from geo_map.evaluation import evaluate_map,overlap_metrics,resource_error,summarize_runs
-from geo_map.evaluation_report import write_reports
-from geo_map.observations import generate_observations
-from geo_map.recognition import recognize_deposits
+from geo_map.evaluation.evaluation import evaluate_map,overlap_metrics,resource_error,summarize_runs
+from geo_map.evaluation.evaluation_report import write_reports
+from geo_map.observations.observations import generate_observations
+from geo_map.recognition.recognition import recognize_deposits
 
 CATALOG=json.loads((ROOT/'config/minerals.json').read_text())
 

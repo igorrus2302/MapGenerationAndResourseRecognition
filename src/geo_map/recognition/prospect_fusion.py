@@ -9,9 +9,9 @@ import math
 from collections import defaultdict, deque
 from statistics import median
 
-from .boreholes import point as borehole_point
+from ..geology.boreholes import point as borehole_point
 from .evidence_assessment import clamp, duplicate_quality, fusion_assessment, sample_quality
-from .geophysical_observations import geophysical_rows
+from ..observations.geophysical_observations import geophysical_rows
 from .reconstruction import Grid
 from .recognition_spatial import index_points, nearest_point
 

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
-const engine = require('../src/geo_map/observation_import.js');
+const engine = require('../src/geo_map/data_exchange/observation_import.js');
 const root = path.join(__dirname,'../templates/observations/manual');
 const workbook = path.join(root,'manual_observations.xlsx');
 

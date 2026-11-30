@@ -7,10 +7,10 @@ import json
 import math
 from typing import Any, Callable
 
-from .boreholes import direction as borehole_direction
-from .generator import _fault_signed_distance_m
+from ..geology.boreholes import direction as borehole_direction
+from ..geology.generator import _fault_signed_distance_m
 from .geophysical_observations import GEOPHYSICAL_PREFIXES, GEOPHYSICAL_TABLE_FIELDS, GEOPHYSICAL_TABLES, point_geojson
-from .geophysics import CHANNELS
+from ..geology.geophysics import CHANNELS
 from .observation_tools import TruthSampler, _number, _rng, measure_grade, surface_grid_shape, bounded_position
 
 

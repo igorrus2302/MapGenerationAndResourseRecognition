@@ -4,8 +4,8 @@ import json
 import unittest
 
 from test_observations import ROOT, campaign_config, small_map
-from geo_map.observations import generate_observations
-from geo_map.recognition import recognize_deposits
+from geo_map.observations.observations import generate_observations
+from geo_map.recognition.recognition import recognize_deposits
 
 
 class RecognitionTests(unittest.TestCase):

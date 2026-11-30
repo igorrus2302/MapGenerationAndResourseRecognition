@@ -9,7 +9,7 @@ import math
 from collections import defaultdict
 from statistics import mean, stdev
 
-from .resource_estimates import grade_mass_fraction
+from ..recognition.resource_estimates import grade_mass_fraction
 
 STAGES = {'observed':(2,), 'interpolated':(2,1), 'all':(2,1,3)}
 STAGE_LABELS = {'observed':'Положительные пробы','interpolated':'Пробы + интерполяция','all':'Все рудные ячейки'}

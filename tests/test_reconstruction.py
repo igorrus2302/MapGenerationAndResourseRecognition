@@ -4,12 +4,12 @@ import unittest
 from copy import deepcopy
 
 from test_observations import ROOT, campaign_config, small_map
-from geo_map.observations import generate_observations
-from geo_map.recognition import recognize_deposits
-from geo_map.recognition_geometry import forecast_extensions
-from geo_map.evidence_assessment import load_settings
-from geo_map.reconstruction import Grid
-from geo_map.resource_estimates import grade_mass_fraction, summarize_resources
+from geo_map.observations.observations import generate_observations
+from geo_map.recognition.recognition import recognize_deposits
+from geo_map.recognition.recognition_geometry import forecast_extensions
+from geo_map.recognition.evidence_assessment import load_settings
+from geo_map.recognition.reconstruction import Grid
+from geo_map.recognition.resource_estimates import grade_mass_fraction, summarize_resources
 
 
 class ReconstructionTests(unittest.TestCase):

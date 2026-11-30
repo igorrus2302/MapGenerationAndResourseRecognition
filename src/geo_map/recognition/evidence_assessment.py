@@ -9,11 +9,11 @@ from __future__ import annotations
 import json
 import math
 from collections import defaultdict
-from pathlib import Path
+from ..paths import PROJECT_ROOT
 
 TARGET_FAMILIES = ('assay','geology','core','soil','magnetic','radiometry','terrain')
 PROSPECT_FAMILIES = ('geochemistry','magnetic','radiometry','geology')
-DEFAULT_SETTINGS = Path(__file__).resolve().parents[2]/'config/recognition_assessment.json'
+DEFAULT_SETTINGS = PROJECT_ROOT/'config/recognition_assessment.json'
 
 
 def clamp(value):
@@ -120,7 +120,7 @@ class EvidenceAssessment:
                 self.soil[row['analyte'],row['unit']].append(row)
         self.survey={m:tables.get(m+'_observations',[]) for m in ('magnetic','gamma')}
         # Handle the existing legacy combined input through the same public adapter.
-        from .geophysical_observations import geophysical_rows
+        from ..observations.geophysical_observations import geophysical_rows
         self.survey={m:geophysical_rows(tables,m) for m in self.survey}
         self.logs={m:defaultdict(list) for m in ('magnetic','gamma')}
         for m in self.logs:

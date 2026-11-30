@@ -8,11 +8,11 @@ from unittest.mock import patch
 from pathlib import Path
 
 from test_observations import ROOT, small_map, campaign_config
-from geo_map.evaluation import evaluate_map
-from geo_map.evaluation_view import render_quality_reports
-from geo_map.observations import generate_observations
-from geo_map.recognition import recognize_deposits
-from geo_map.viewer import build_viewer
+from geo_map.evaluation.evaluation import evaluate_map
+from geo_map.web.evaluation_view import render_quality_reports
+from geo_map.observations.observations import generate_observations
+from geo_map.recognition.recognition import recognize_deposits
+from geo_map.web.viewer import build_viewer
 
 
 class EvaluationViewTests(unittest.TestCase):
@@ -25,7 +25,7 @@ class EvaluationViewTests(unittest.TestCase):
     def test_only_current_map_report_is_rendered(self):
         current=evaluate_map(self.truth,self.recognition['reconstructed_map'],self.catalog)
         # With the catalog supplied, rendering must not read any saved reports.
-        with patch('geo_map.evaluation_view.Path.read_text',side_effect=AssertionError('Unexpected report read')):
+        with patch('pathlib.Path.read_text',side_effect=AssertionError('Unexpected report read')):
             html=render_quality_reports(self.truth,self.recognition,mineral_catalog=self.catalog,observation_seed=1)
         self.assertIn('<h2>Оценка текущей карты</h2></div>',html)
         self.assertNotIn('Seed карты:',html)

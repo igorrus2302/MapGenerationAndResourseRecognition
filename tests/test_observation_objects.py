@@ -7,7 +7,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from test_observation_models import extended_config, extended_map
-from geo_map.observations import generate_observations, save_observations
+from geo_map.observations.observations import generate_observations, save_observations
 
 
 def read_json(path: Path) -> dict:

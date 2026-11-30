@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const engine = require('../src/geo_map/observation_import.js');
+const engine = require('../src/geo_map/data_exchange/observation_import.js');
 
 const templateDir = path.join(__dirname,'../templates/observations/manual');
 const fields = Object.fromEntries(fs.readdirSync(templateDir).filter(n=>n.endsWith('.csv')).map(n=>[n.slice(0,-4),fs.readFileSync(path.join(templateDir,n),'utf8').trim().split(',')]));

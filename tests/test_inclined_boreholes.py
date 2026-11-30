@@ -5,10 +5,10 @@ import unittest
 from copy import deepcopy
 
 from test_observations import campaign_config, small_map
-from geo_map.boreholes import point, validate_trajectory, SurfaceGeometry, TerrainTrajectoryError
-from geo_map.observation_tools import TruthSampler
-from geo_map.drilling_plan import validate_or_repair_holes
-from geo_map.observations import generate_observations
+from geo_map.geology.boreholes import point, validate_trajectory, SurfaceGeometry, TerrainTrajectoryError
+from geo_map.observations.observation_tools import TruthSampler
+from geo_map.observations.drilling_plan import validate_or_repair_holes
+from geo_map.observations.observations import generate_observations
 
 
 class InclinedBoreholeTests(unittest.TestCase):

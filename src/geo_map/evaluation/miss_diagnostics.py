@@ -9,9 +9,9 @@ from __future__ import annotations
 from collections import defaultdict
 import math
 
-from .boreholes import point as borehole_point
-from .evidence_assessment import duplicate_quality, sample_quality
-from .prospect_profiles import is_ordinary_rule
+from ..geology.boreholes import point as borehole_point
+from ..recognition.evidence_assessment import duplicate_quality, sample_quality
+from ..recognition.prospect_profiles import is_ordinary_rule
 
 REASON_LABELS = {
     'matched': 'Есть пространственное совпадение',

@@ -13,7 +13,7 @@ SRC_ROOT = ROOT / "src"
 if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
-from geo_map.generator import (
+from geo_map.geology.generator import (
     _fault_signed_distance_m,
     _rotated_horizontal_extents,
     _select_deposit_types,
@@ -21,7 +21,7 @@ from geo_map.generator import (
     load_config,
     save_map,
 )
-from geo_map.viewer import build_viewer
+from geo_map.web.viewer import build_viewer
 
 
 class GeneratorTests(unittest.TestCase):
@@ -40,7 +40,7 @@ class GeneratorTests(unittest.TestCase):
         self.assertEqual(self.generated["statistics"], repeated["statistics"])
 
     def test_seed_is_random_when_not_provided(self) -> None:
-        with patch("geo_map.generator.secrets.randbits", side_effect=[111, 222]):
+        with patch("geo_map.geology.generator.secrets.randbits", side_effect=[111, 222]):
             first = generate_map(self.config)
             second = generate_map(self.config)
         self.assertEqual(first["seed"], 111)

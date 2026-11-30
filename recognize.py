@@ -7,8 +7,8 @@ import json
 from pathlib import Path
 
 from main import PROJECT_ROOT, build_viewer, save_observations
-from geo_map.geophysical_observations import GEOPHYSICAL_DIRECTORIES, GEOPHYSICAL_TABLES, load_geophysical_csv
-from geo_map.recognition import recognize_deposits, save_recognition
+from geo_map.observations.geophysical_observations import GEOPHYSICAL_DIRECTORIES, GEOPHYSICAL_TABLES, load_geophysical_csv
+from geo_map.recognition.recognition import recognize_deposits, save_recognition
 
 
 def main() -> None:
