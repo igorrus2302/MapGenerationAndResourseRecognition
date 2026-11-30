@@ -173,7 +173,7 @@ class ReconstructionTests(unittest.TestCase):
         for row in bundle['tables']['borehole_assays']:
             row.update(result_qualifier=None, result_value=.6 if row['hole_id'] in ('BH-001','BH-002') and row['from_m']<10 else 0.)
         settings = load_settings()
-        settings.update(adaptive_interpolation=False, adaptive_forecast=False)
+        settings.update(adaptive_interpolation=False, adaptive_forecast=False, boundary_reconstruction=False)
         legacy = recognize_deposits(bundle, self.catalog, assessment_settings=settings)['reconstructed_map']
         settings['adaptive_interpolation'] = True
         adaptive = recognize_deposits(bundle, self.catalog, assessment_settings=settings)['reconstructed_map']
@@ -189,6 +189,33 @@ class ReconstructionTests(unittest.TestCase):
         negative = grid.index(150,100,5)
         self.assertIsNotNone(negative)
         self.assertNotIn(negative, {i for zone in blocked['mineral_zones'] for i,_ in zone['cells']})
+
+    def test_boundary_refinement_is_used_by_recognizer_and_preserves_measurements(self):
+        config = campaign_config()
+        config['drilling']['holes'] += [
+            {'hole_id':f'BH-{i:03d}','x_m':5+i,'y_m':5} for i in range(3,7)
+        ]
+        bundle = generate_observations(small_map(),config,seed=1)
+        bundle['campaign'].update(width_m=250,height_m=250)
+        for hole,(x,y) in zip(bundle['tables']['borehole_collars'],
+                              [(87.5,137.5),(162.5,137.5),(12.5,137.5),(237.5,137.5),(137.5,12.5),(137.5,237.5)]):
+            hole.update(x_m=x,y_m=y)
+        for row in bundle['tables']['borehole_assays']:
+            row.update(result_qualifier=None,result_value=.6 if row['hole_id'] in ('BH-001','BH-002') and row['from_m']<10 else 0.)
+        settings=load_settings()
+        settings['boundary_reconstruction']=False
+        old=recognize_deposits(bundle,self.catalog,assessment_settings=settings)['reconstructed_map']
+        settings['boundary_reconstruction']=True
+        new=recognize_deposits(bundle,self.catalog,assessment_settings=settings)['reconstructed_map']
+        measured=lambda m:{i for z in m['mineral_zones'] for i,status in z['cells'] if status==2}
+        self.assertEqual(measured(old),measured(new))
+        self.assertGreater(new['parameters']['boundary_diagnostics_by_mineral']['copper']['contour_supported_cells'],0)
+        self.assertTrue(any(z['boundary_model']['contour_supported_cell_count']>0 for z in new['mineral_zones']))
+        for zone in new['mineral_zones']:
+            self.assertTrue(zone['boundary_model']['estimated_not_measured'])
+            self.assertLessEqual(zone['boundary_model']['surface_cell_count'],len(zone['cells']))
+            self.assertEqual(len(zone['resources']['block_estimates']),len(zone['cells']))
+        self.assertEqual(new,recognize_deposits(bundle,self.catalog,assessment_settings=settings)['reconstructed_map'])
 
     def test_deposit_count_groups_disconnected_zones_by_mineral(self):
         # Move the second observation far enough away that interpolation cannot link

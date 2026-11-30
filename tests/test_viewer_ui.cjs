@@ -129,9 +129,11 @@ vm.runInContext("state.mode = 'vertical-x'; updateControls(); render(); state.mo
 const preliminaryCollected = vm.runInContext('PRELIMINARY_COLLECTED', context);
 const collectEndpoint = vm.runInContext('COLLECT_ENDPOINT', context);
 const expeditionEndpoint = vm.runInContext('EXPEDITION_ENDPOINT', context);
+const recognitionEndpoint = vm.runInContext('RECOGNITION_ENDPOINT', context);
 const expeditionCollected = vm.runInContext('EXPEDITION_COLLECTED', context);
 const manualData = vm.runInContext('MANUAL_OBSERVATION_DATA', context);
 if (!observations) assert.ok(Object.values(manualData.tables).every(rows=>rows.length===0));
+if (!expeditionCollected) assert.equal(get('startRecognition').disabled, true);
 
 assert.equal(location.hash, '#truth');
 assert.equal(get('truthPanel').classList.contains('hidden'), false);
@@ -232,6 +234,23 @@ if (!collectEndpoint && preliminaryCollected && expeditionEndpoint && !expeditio
   for(const name of Object.keys(requested[2])) assert.equal(JSON.stringify(requested[2][name]), JSON.stringify(observations.tables[name]));
   assert.equal(get('startExpedition').disabled, true);
   console.log('Preliminary-only workspace: expedition starts on its own button: OK');
+  process.exit(0);
+}
+if (expeditionCollected && recognitionEndpoint && !vm.runInContext('RECOGNITION_DATA', context)) {
+  get('tab-recognized').click();
+  assert.equal(get('recognitionEmpty').classList.contains('hidden'), false);
+  assert.equal(get('recognitionContent').classList.contains('hidden'), true);
+  assert.equal(get('mineralsContent').classList.contains('hidden'), true);
+  assert.equal(get('startRecognition').disabled, false);
+  let requested, count = 0;
+  context.fetch = (url, options) => { requested=[url,options.method];count++;return Promise.resolve({ok:true}); };
+  location.reload = () => {};
+  get('startRecognition').click();
+  get('startRecognition').click();
+  assert.deepEqual(requested,[recognitionEndpoint,'POST']);
+  assert.equal(count,1);
+  assert.equal(get('startRecognition').disabled,true);
+  console.log('Expedition complete: recognition starts only on its own button: OK');
   process.exit(0);
 }
 if (!preliminaryCollected) {
@@ -487,17 +506,35 @@ if (!observations) {
       assert.match(volume, /<g data-model-outline="true" fill="none"/);
       const oreVoxels = new Set(model.mineral_zones.flatMap(zone => zone.cells.map(cell => cell[0])));
       const polygons = [...volume.matchAll(/<polygon\b[^>]*>/g)].map(match => match[0]);
-      assert.equal(polygons.length, oreVoxels.size * 3);
+      // At the default angle only outward-facing, non-internal faces are drawn.
+      function expectedSurface(allowed) {
+        const {width_cells:nx,height_cells:ny,depth_cells:nz}=model.dimensions;
+        const visible=new Map();
+        const priority={2:0,1:1,3:2};
+        for(const zone of model.mineral_zones)for(const [i,status] of zone.cells){
+          if(allowed.includes(status)&&(!visible.has(i)||priority[status]<priority[visible.get(i).status]))visible.set(i,{zone,status});
+        }
+        let count=0;const voxels=new Set();
+        for(const [i,{zone}] of visible){
+          const x=i%nx,y=Math.floor(i/nx)%ny,z=Math.floor(i/(nx*ny));
+          for(const [a,b,c] of [[x,y,z-1],[x,y+1,z],[x-1,y,z]]){
+            if(a<0||a>=nx||b<0||b>=ny||c<0||c>=nz||visible.get((c*ny+b)*nx+a)?.zone.zone_id!==zone.zone_id){count++;voxels.add(i);}
+          }
+        }
+        return {count,voxels};
+      }
+      const expected=expectedSurface([1,2,3]);
+      assert.equal(polygons.length, expected.count);
+      assert.ok(polygons.length<=oreVoxels.size*3);
       const drawnVoxels = new Set(polygons.map(p => Number(p.match(/data-voxel="(\d+)"/)[1])));
-      assert.deepEqual([...drawnVoxels].sort((a,b)=>a-b), [...oreVoxels].sort((a,b)=>a-b));
+      assert.deepEqual([...drawnVoxels].sort((a,b)=>a-b), [...expected.voxels].sort((a,b)=>a-b));
       assert.doesNotMatch(get('reconstructionLegend').innerHTML, /Полупрозрачные породы/);
       assert.match(get('reconstructionLegend').innerHTML, /Гипотеза формы/);
       const proofFilter = get('reconstructionEvidence');
       proofFilter.value = 'observed'; proofFilter.fire('change');
       assert.doesNotMatch(svg.innerHTML, /data-support="[13]"/);
       assert.doesNotMatch(svg.innerHTML, /data-prospect=/);
-      const measuredVoxels = new Set(model.mineral_zones.flatMap(zone=>zone.cells.filter(cell=>cell[1]===2).map(cell=>cell[0])));
-      assert.equal((svg.innerHTML.match(/<polygon\b/g)||[]).length, measuredVoxels.size*3);
+      assert.equal((svg.innerHTML.match(/<polygon\b/g)||[]).length, expectedSurface([2]).count);
       proofFilter.value = 'interpolated'; proofFilter.fire('change');
       assert.doesNotMatch(svg.innerHTML, /data-support="3"/);
       assert.doesNotMatch(svg.innerHTML, /data-prospect=/);
@@ -537,7 +574,8 @@ if (!observations) {
         get('reconstructionMineral').fire('change');
         assert.ok(get('reconstructionSvg').innerHTML.includes(`fill="${zone.color}"`));
         assert.ok(!get('reconstructionSvg').innerHTML.includes('NaN'));
-        const voxel = zone.cells[0][0];
+        const voxel = Number([...get('reconstructionSvg').innerHTML.matchAll(/data-voxel="(\d+)"/g)].map(m=>m[1]).find(i=>zone.cells.some(c=>c[0]===Number(i))));
+        assert.ok(Number.isFinite(voxel));
         clickMapPoint('reconstructionSvg','voxel',voxel);
         assert.ok(get('reconstructionSvg').innerHTML.includes(`data-voxel="${voxel}" data-selected="true"`));
         assert.ok(get('reconstructionSvg').innerHTML.includes(zone.zone_id));
@@ -584,8 +622,8 @@ if (!observations) {
           const overview = card.slice(0,detailStart);
           const details = card.slice(detailStart);
           assert.match(overview, /data-zone="[^"]+">Показать на карте/);
-          assert.doesNotMatch(overview, /Ячейки:|Пиковое измеренное содержание:|Границы сеточной зоны:|Измеренные интервалы:|data-resource-scenario=|Вклад наблюдений в оценку/);
-          assert.match(details, /Границы сеточной зоны:/);
+          assert.doesNotMatch(overview, /Ячейки:|Пиковое измеренное содержание:|Оценённые границы зоны:|Измеренные интервалы:|data-resource-scenario=|Вклад наблюдений в оценку/);
+          assert.match(details, /Оценённые границы зоны:/);
           assert.match(details, /Измеренные интервалы:/);
           if(overview.includes('class="zone-summary"')){
             assert.deepEqual([...overview.matchAll(/<dt>(.*?)<\/dt>/g)].map(match=>match[1]), ['Оценочный объём','Масса минерализованной породы','Масса компонента']);
@@ -618,8 +656,8 @@ if (!observations) {
         clickMapPoint('mineralZoneList', 'zone', zone.zone_id);
         assert.equal(location.hash, '#recognized');
         assert.equal(get('reconstructionMineral').value, zone.mineral_id);
-        const selectedVoxel = zone.cells.find(c => c[1] === 2)?.[0] ?? zone.cells[0][0];
-        assert.ok(get('reconstructionSvg').innerHTML.includes(`data-voxel="${selectedVoxel}" data-selected="true"`));
+        const selectedVoxel = Number(get('reconstructionSvg').innerHTML.match(/data-voxel="(\d+)" data-selected="true"/)?.[1]);
+        assert.ok(zone.cells.some(c=>c[0]===selectedVoxel), 'The selected zone must highlight a visible boundary cell');
         assert.ok(get('reconstructionSvg').innerHTML.includes(zone.zone_id));
       } else {
         assert.match(get('mineralZoneList').innerHTML, /Нет выделенных зон/);

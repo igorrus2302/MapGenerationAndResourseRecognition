@@ -225,7 +225,9 @@ class ObservationTests(unittest.TestCase):
             for panel in ("truthPanel", "preliminaryPanel", "expeditionPanel", "recognizedPanel", "mineralsPanel"):
                 self.assertIn(f'id="{panel}"', html)
             self.assertNotIn('id="similarityPanel"', html)
-            self.assertIn("Результаты поиска ещё не загружены", html)
+            self.assertIn('id="startRecognition"', html)
+            self.assertIn("Распознать карту", html)
+            self.assertIn("const RECOGNITION_DATA = null;", html)
             self.assertNotIn('<script>alert(1)</script>', html)
             literal = html.split("const OBSERVATION_DATA = ", 1)[1].split(";\n", 1)[0]
             self.assertEqual(json.loads(literal), bundle)

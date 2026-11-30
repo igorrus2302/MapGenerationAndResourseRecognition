@@ -128,9 +128,11 @@ class ServerWorkspaceImportTests(unittest.TestCase):
                 bundle=generate_observations(truth,config,seed=17,preliminary_tables=tables)
                 save_observations(bundle,out/'observations')
                 export_observation_documents(bundle,out/'observations/documents')
-                (out/'recognition.json').write_text('{}')
-                view=out/'map_view.html';view.write_text('initial')
-                return view
+                return bundle
+            def recognize(bundle):
+                calls.append('recognition')
+                test.assertFalse(bundle.get('recognition_stale',False))
+                return {'reconstructed_map':{'hole_count':len(bundle['tables']['borehole_collars'])}}
             def viewer(_data,path,**kwargs):
                 path.write_text(json.dumps(kwargs,ensure_ascii=False));return path
 
@@ -169,20 +171,32 @@ class ServerWorkspaceImportTests(unittest.TestCase):
                     test.assertEqual(calls,[])
                     test.assertEqual(self.request('POST',initial['expedition_endpoint'])[0],200)
                     test.assertEqual(calls,['expedition'])
+                    test.assertFalse((out/'recognition.json').exists())
                     completed=json.loads(stored.read_text());test.assertEqual(len(completed['import_log']),1)
+                    recognition_url=initial['recognition_endpoint']
+                    test.assertEqual(self.request('POST',recognition_url)[0],200)
+                    test.assertEqual(calls,['expedition','recognition'])
+                    test.assertEqual(json.loads((out/'reconstructed_map.json').read_text())['hole_count'],
+                                     len(completed['tables']['borehole_collars']))
                     hole={**completed['tables']['borehole_collars'][0],'hole_id':'MANUAL-WELL'}
                     doc=root/'well.docx';write_field_report(doc,{'borehole_collars':[hole]},completed['table_fields'])
                     result=self.request('POST',url('field','borehole_collars',doc.name),doc.read_bytes())
                     test.assertEqual(result[0],200)
                     new=json.loads(stored.read_text());test.assertTrue(new['recognition_stale'])
                     test.assertIn(hole,new['tables']['borehole_collars'])
-                    test.assertEqual(calls,['expedition'])
+                    test.assertEqual(calls,['expedition','recognition'])
                     test.assertTrue((out/'observations/documents/index.json').exists())
                     page=json.loads(self.request('GET','/')[1]);test.assertIsNone(page.get('recognition'))
                     test.assertEqual(page['observations'],new)
+                    test.assertEqual(self.request('POST',recognition_url)[0],200)
+                    test.assertEqual(calls,['expedition','recognition','recognition'])
+                    updated=json.loads(stored.read_text());test.assertFalse(updated.get('recognition_stale',False))
+                    test.assertEqual(json.loads((out/'reconstructed_map.json').read_text())['hole_count'],
+                                     len(updated['tables']['borehole_collars']))
+                    page=json.loads(self.request('GET','/')[1]);test.assertIsNotNone(page['recognition'])
             with (patch('geo_map.workspace_server.ThreadingHTTPServer',FakeServer),
                   patch('geo_map.workspace_server.build_viewer',side_effect=viewer)):
-                serve_workspace(truth,config,17,collect,expedition,open_browser=False,output_directory=out)
+                serve_workspace(truth,config,17,collect,expedition,recognize,open_browser=False,output_directory=out)
 
 
 if __name__=='__main__':unittest.main()

@@ -76,10 +76,10 @@ IMPORT_UI = r'''
       function markRecognitionStale() {
         element('recognitionContent').classList.add('hidden');
         element('recognitionEmpty').classList.remove('hidden');
-        element('recognitionEmpty').innerHTML='<h2>Наблюдения изменились</h2><p>Результаты предыдущего распознавания устарели. Скачайте объединённые наблюдения в разделах 02 или 03 и пересчитайте модель через recognize.py.</p>';
+        updateRecognitionStart(true);
         element('mineralsContent').classList.add('hidden');
         element('mineralsEmpty').classList.remove('hidden');
-        element('mineralsEmpty').innerHTML='<h2>Наблюдения изменились</h2><p>Обновите распознавание, чтобы получить найденные ископаемые на новых данных.</p>';
+        element('mineralsEmpty').innerHTML='<h2>Наблюдения изменились</h2><p>Распознайте карту на вкладке 04, чтобы получить найденные ископаемые на новых данных.</p>';
       }
       function setupImportControls(prefix, getTable, getAllowedTables, getSourceKind=()=>'', afterImport=()=>{}) {
         const input=element(prefix+'ImportFile'), status=element(prefix+'ImportStatus'), hint=element(prefix+'ImportHint');

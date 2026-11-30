@@ -86,10 +86,12 @@ class WorkspaceStagesTests(unittest.TestCase):
                 calls.append("expedition")
                 result = generate_observations(self.truth, self.config, seed=42, preliminary_tables=tables)
                 save_observations(result, output)
-                (root / "recognition.json").write_text("{}")
-                final = root / "final.html"
-                final.write_text("done")
-                return final
+                return result
+
+            def recognize(bundle):
+                calls.append("recognition")
+                self.assertEqual(bundle, json.loads((output / "observations.json").read_text()))
+                return {"reconstructed_map": {"test": True}}
 
             def viewer(_data, path, **kwargs):
                 path.write_text(json.dumps(kwargs))
@@ -125,7 +127,9 @@ class WorkspaceStagesTests(unittest.TestCase):
                     test.assertEqual(calls, [])
                     test.assertFalse(output.exists())
                     collect_url, expedition_url = initial["collect_endpoint"], initial["expedition_endpoint"]
+                    recognition_url = initial["recognition_endpoint"]
                     test.assertEqual(self.request("POST", expedition_url)[0], 400)
+                    test.assertEqual(self.request("POST", recognition_url)[0], 400)
                     test.assertEqual(calls, [])
                     test.assertEqual(self.request("POST", collect_url)[0], 200)
                     test.assertEqual(self.request("POST", collect_url)[0], 200)
@@ -135,16 +139,26 @@ class WorkspaceStagesTests(unittest.TestCase):
                     test.assertFalse(middle["expedition_collected"])
                     test.assertFalse((output / "tables/boreholes").exists())
                     test.assertFalse((root / "recognition.json").exists())
+                    test.assertEqual(self.request("POST", recognition_url)[0], 400)
                     test.assertEqual(self.request("POST", expedition_url)[0], 200)
                     test.assertEqual(self.request("POST", expedition_url)[0], 200)
                     test.assertEqual(calls, ["preliminary", "expedition"])
-                    test.assertEqual(self.request("GET", "/")[1], b"done")
+                    page = json.loads(self.request("GET", "/")[1])
+                    test.assertTrue(page["expedition_collected"])
+                    test.assertIsNone(page["recognition"])
                     test.assertTrue((output / "tables/boreholes/borehole_collars.csv").exists())
-                    test.assertTrue((root / "recognition.json").exists())
+                    test.assertFalse((root / "recognition.json").exists())
+                    test.assertEqual(self.request("POST", recognition_url, {"forged": True})[0], 400)
+                    test.assertEqual(self.request("POST", recognition_url)[0], 200)
+                    test.assertEqual(self.request("POST", recognition_url)[0], 200)
+                    test.assertEqual(calls, ["preliminary", "expedition", "recognition"])
+                    page = json.loads(self.request("GET", "/")[1])
+                    test.assertEqual(page["recognition"], {"reconstructed_map": {"test": True}})
 
             with (patch("geo_map.workspace_server.ThreadingHTTPServer", FakeServer),
                   patch("geo_map.workspace_server.build_viewer", side_effect=viewer)):
-                serve_workspace(self.truth, self.config, 42, preliminary, expedition, open_browser=False)
+                serve_workspace(self.truth, self.config, 42, preliminary, expedition, recognize,
+                                open_browser=False, output_directory=root)
 
 
 if __name__ == "__main__":

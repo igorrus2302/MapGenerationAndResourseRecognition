@@ -90,7 +90,7 @@ RECONSTRUCTION_HTML = r'''
 
 MINERALS_PANEL = r'''
   <section id="mineralsPanel" class="workspace-page hidden" role="tabpanel" aria-labelledby="tab-minerals">
-    <div id="mineralsEmpty" class="empty-card"><h2>Найденные ископаемые</h2><p>Новая карта ещё не построена. Выполните распознавание по наблюдениям.</p></div>
+    <div id="mineralsEmpty" class="empty-card"><h2>Найденные ископаемые</h2><p>Новая карта ещё не построена. Нажмите «Распознать карту» на вкладке 04.</p></div>
     <div id="mineralsContent" class="hidden">
       <div class="expedition-heading"><div><h2>Найденные ископаемые</h2></div>
       </div>
@@ -238,7 +238,7 @@ RECONSTRUCTION_SCRIPT = r'''
           const point=(x,y,z)=>{const p=raw(x,y,z);return {x:380+(p.x-(minX+maxX)/2)*scale,y:245+(p.y-(minY+maxY)/2)*scale,depth:p.depth};};
           return {point,sin,cos};
         }
-        function drawVolume() {
+        function drawVolume(preferredZone=null) {
           const {point,sin,cos}=volumeProjection();
           // A wireframe marks the surveyed extent without rendering any host-rock voxels.
           const outline=[];
@@ -257,15 +257,30 @@ RECONSTRUCTION_SCRIPT = r'''
             const points=vertices.map(p=>point(...p));
             faces.push({points,fill,opacity,i,title,status,depth:points.reduce((sum,p)=>sum+p.depth,0)/points.length});
           }
+          // Draw only the external surface of each visible connected mineral body.
+          // Hidden cells do not occlude faces when the evidence filter is changed.
+          const visible=new Map();
           for(const i of ore.keys()) {
             const match=matching(i).sort((a,b)=>({2:0,1:1,3:2}[a.status]??3)-({2:0,1:1,3:2}[b.status]??3))[0];
-            if(!match)continue;
+            if(match)visible.set(i,match);
+          }
+          function sameBody(x,y,z,zone) {
+            return x>=0&&x<nx&&y>=0&&y<ny&&z>=0&&z<nz&&visible.get((z*ny+y)*nx+x)?.zone.zone_id===zone.zone_id;
+          }
+          for(const [i,{zone,status}] of visible) {
             const [ix,iy,iz]=coords(i), x=ix*dx,y=iy*dy,z=iz*dz, X=x+dx,Y=y+dy,Z=z+dz;
-            const {zone,status}=match, c=escape(zone.color), op=status===2?.98:status===1?.65:.30;
+            const c=escape(zone.color), op=status===2?.98:status===1?.65:.30;
             const nearX=sin>=0?X:x, nearY=cos>=0?Y:y, title=cellTitle(i);
-            addFace([[x,y,z],[X,y,z],[X,Y,z],[x,Y,z]],c,op,i,title,status);
-            addFace([[x,nearY,z],[X,nearY,z],[X,nearY,Z],[x,nearY,Z]],c,op*.8,i,title,status);
-            addFace([[nearX,y,z],[nearX,Y,z],[nearX,Y,Z],[nearX,y,Z]],c,op*.65,i,title,status);
+            if(!sameBody(ix,iy,iz-1,zone))
+              addFace([[x,y,z],[X,y,z],[X,Y,z],[x,Y,z]],c,op,i,title,status);
+            if(!sameBody(ix,iy+(cos>=0?1:-1),iz,zone))
+              addFace([[x,nearY,z],[X,nearY,z],[X,nearY,Z],[x,nearY,Z]],c,op*.8,i,title,status);
+            if(!sameBody(ix+(sin>=0?1:-1),iy,iz,zone))
+              addFace([[nearX,y,z],[nearX,Y,z],[nearX,Y,Z],[nearX,y,Z]],c,op*.65,i,title,status);
+          }
+          if(preferredZone && !faces.some(f=>f.i===selectedVoxel&&visible.get(f.i)?.zone.zone_id===preferredZone)) {
+            const selectedFace=faces.filter(f=>visible.get(f.i)?.zone.zone_id===preferredZone).sort((a,b)=>({2:0,1:1,3:2}[a.status]??3)-({2:0,1:1,3:2}[b.status]??3))[0];
+            selectedVoxel=selectedFace?.i??null;
           }
           faces.sort((a,b)=>a.depth-b.depth);
           out+=faces.map(({points,fill,opacity,i,title,status})=>'<polygon points="'+points.map(p=>p.x+','+p.y).join(' ')+'" fill="'+fill+'" fill-opacity="'+opacity+'" stroke="#64748b" stroke-width=".6"'+(status===3?' stroke-dasharray="2 2"':'')+' data-support="'+status+'" data-voxel="'+i+'"'+(i===selectedVoxel?' data-selected="true"':'')+'><title>'+title+'</title></polygon>').join('');
@@ -350,7 +365,7 @@ RECONSTRUCTION_SCRIPT = r'''
               '<p><strong>Участки наблюдений:</strong> '+escape(z.sites.join(', '))+'</p>'+zoneAssessment(z)+
               '<p><strong>Пиковое измеренное содержание:</strong> '+fmt(z.peak_measured_grade)+' '+escape(z.unit)+' (порог '+fmt(z.threshold)+')<br>'+
               '<strong>Пробы:</strong> '+z.sample_count+' · <strong>Ячейки:</strong> '+z.observed_cell_count+' по наблюдениям, '+z.interpolated_cell_count+' по интерполяции, '+(z.forecast_cell_count??0)+' по гипотезе формы<br>'+
-              '<strong>Границы сеточной зоны:</strong> X '+b.x.map(fmt).join('–')+' м, Y '+b.y.map(fmt).join('–')+' м, отметки '+b.elevation.map(fmt).join('…')+' м</p>'+
+              '<strong>Оценённые границы зоны:</strong> X '+b.x.map(fmt).join('–')+' м, Y '+b.y.map(fmt).join('–')+' м, отметки '+b.elevation.map(fmt).join('…')+' м</p>'+
               resourceDetails(z.resources)+
               '<p><strong>Измеренные интервалы:</strong> '+(z.measured_intervals||[]).map(t=>escape(t.site_id)+' '+fmt(t.from_m)+'–'+fmt(t.to_m)+' м вдоль траектории').join(' · ')+'</p>'+
               '<p>'+z.signals.map(x=>'<span class="zone-tag">'+escape(labels[x]||x)+'</span>').join('')+'</p></div></details></article>';
@@ -362,7 +377,7 @@ RECONSTRUCTION_SCRIPT = r'''
           const z=zones.find(z=>z.zone_id===button.dataset.zone); if(!z)return;
           filter.value=z.mineral_id;selectedProspect=null;
           if(['prospective','surface_index'].includes(evidenceFilter.value))evidenceFilter.value='all';
-          selectedVoxel=z.cells.find(c=>c[1]===2)?.[0]??z.cells[0][0];drawVolume();drawLegend();element('tab-recognized').click();
+          selectedVoxel=z.cells.find(c=>c[1]===2)?.[0]??z.cells[0][0];drawVolume(z.zone_id);drawLegend();element('tab-recognized').click();
         });
         element('prospectiveAreaList').innerHTML=prospects.length?prospects.map(area=>{
           const details=area.evidence.map(e=>'<li>'+escape(prospectMethods[e.method]??e.method)+' · '+escape(e.observation_id)+(e.site_id?' · '+escape(e.site_id):'')+(e.analyte?' · '+escape(e.analyte):'')+(e.measured_from_m!=null?' · '+fmt(e.measured_from_m)+'–'+fmt(e.measured_to_m)+' м по скважине':'')+(e.qc_warning?' · предупреждение контроля качества':'')+'</li>').join('');

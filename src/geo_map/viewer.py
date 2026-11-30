@@ -215,6 +215,7 @@ HTML_TEMPLATE = r'''<!doctype html>
     const PRELIMINARY_COLLECTED = __PRELIMINARY_COLLECTED__;
     const COLLECT_ENDPOINT = __COLLECT_ENDPOINT__;
     const EXPEDITION_ENDPOINT = __EXPEDITION_ENDPOINT__;
+    const RECOGNITION_ENDPOINT = __RECOGNITION_ENDPOINT__;
     const OBSERVATION_IMPORT_ENDPOINT = __OBSERVATION_IMPORT_ENDPOINT__;
     const OBSERVATION_DOCUMENT_TEMPLATES = __OBSERVATION_DOCUMENT_TEMPLATES__;
     const EXPEDITION_COLLECTED = __EXPEDITION_COLLECTED__;
@@ -924,7 +925,8 @@ def build_viewer(data: dict[str, Any], path: str | Path, *, observations: dict[s
                  observation_seed: int | None = None, collect_endpoint: str | None = None,
                  preliminary_collected: bool = False, expedition_endpoint: str | None = None,
                  expedition_collected: bool | None = None,
-                 mineral_catalog: dict[str, Any] | None = None, import_endpoint: str | None = None) -> Path:
+                 mineral_catalog: dict[str, Any] | None = None, import_endpoint: str | None = None,
+                 recognition_endpoint: str | None = None) -> Path:
     """Create an offline workspace for truth, surveys, fieldwork, recognition and comparison."""
     output_path = Path(path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -989,6 +991,7 @@ def build_viewer(data: dict[str, Any], path: str | Path, *, observations: dict[s
                          "__PRELIMINARY_COLLECTED__": json.dumps(preliminary_collected),
                          "__COLLECT_ENDPOINT__": json.dumps(collect_endpoint),
                          "__EXPEDITION_ENDPOINT__": json.dumps(expedition_endpoint),
+                         "__RECOGNITION_ENDPOINT__": json.dumps(recognition_endpoint),
                          "__OBSERVATION_IMPORT_ENDPOINT__": json.dumps(import_endpoint),
                          "__OBSERVATION_DOCUMENT_TEMPLATES__": json.dumps(document_templates),
                          "__EXPEDITION_COLLECTED__": json.dumps(expedition_collected)}

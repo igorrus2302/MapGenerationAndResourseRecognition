@@ -76,6 +76,7 @@ class RunOutputTests(unittest.TestCase):
         def collect(data, output, *_args, **kwargs):
             self.assertEqual(output, self.output)
             self.assertFalse(kwargs["preliminary_collected"])
+            self.assertTrue(kwargs["recognize_immediately"])
             self.assert_clean(data)
             return output / "map_view.html"
 

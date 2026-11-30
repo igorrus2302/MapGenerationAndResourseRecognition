@@ -30,6 +30,9 @@ WORKSPACE_STYLES = r'''
     #expeditionPanel { display: flex; flex-direction: column; }
     #expeditionEmpty, #expeditionContent { flex: none; }
     #expeditionEmpty { margin: auto; }
+    #recognizedPanel { display: flex; flex-direction: column; }
+    #recognitionEmpty, #recognitionContent { flex: none; }
+    #recognitionEmpty { margin: auto; }
     .expedition-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; padding-bottom: 16px; border-bottom: 1px solid var(--line); margin-bottom: 20px; }
     .expedition-heading > div { flex: 1 1 280px; min-width: 0; }
     .expedition-heading h2 { margin: 0 0 6px; font: 500 28px/1.2 var(--heading); color: var(--ink); }
@@ -208,7 +211,11 @@ WORKSPACE_PANELS = r'''
     </div>
   </section>
   <section id="recognizedPanel" class="workspace-page hidden" role="tabpanel" aria-labelledby="tab-recognized">
-    <div class="empty-card" id="recognitionEmpty"><h2>Поиск по наблюдениям</h2><p>Результаты поиска ещё не загружены.</p></div>
+    <div class="empty-card" id="recognitionEmpty">
+      <h2>Распознавание карты</h2>
+      <p id="recognitionStatus" aria-live="polite">Сначала завершите разведочную экспедицию на вкладке 03.</p>
+      <div class="empty-card-actions"><button id="startRecognition" type="button" class="primary-button" disabled>Распознать карту</button></div>
+    </div>
     <div id="recognitionContent" class="hidden">
       __RECONSTRUCTION_HTML__
     </div>
@@ -272,6 +279,36 @@ WORKSPACE_SCRIPT = r'''
       __IMPORT_UI__
       __PRELIMINARY_SCRIPT__
       const preliminaryTables = ['magnetic_observations','gamma_observations','terrain_observations','outcrop_observations'];
+      function updateRecognitionStart(stale=false) {
+        const start = element('startRecognition');
+        const available = Boolean(RECOGNITION_ENDPOINT) && location.protocol !== 'file:';
+        start.disabled = !EXPEDITION_COLLECTED || !available;
+        element('recognitionStatus').textContent = !EXPEDITION_COLLECTED
+          ? 'Сначала завершите разведочную экспедицию на вкладке 03.'
+          : !available
+            ? 'Для распознавания откройте интерактивный просмотрщик через main.py.'
+            : stale
+              ? 'Наблюдения изменились. Нажмите кнопку, чтобы построить карту по актуальным данным.'
+              : 'Наблюдения экспедиции готовы. Нажмите кнопку, чтобы распознать карту.';
+      }
+      updateRecognitionStart(Boolean(observations?.recognition_stale));
+      element('startRecognition').addEventListener('click', async () => {
+        const start=element('startRecognition');
+        if(start.disabled) return;
+        start.disabled=true;
+        element('recognitionStatus').textContent='Выполняется распознавание карты…';
+        try {
+          const response=await fetch(RECOGNITION_ENDPOINT,{method:'POST'});
+          if(!response.ok) {
+            const error=await response.json();
+            throw new Error(error.error || 'Ошибка распознавания');
+          }
+          location.reload();
+        } catch(error) {
+          start.disabled=false;
+          element('recognitionStatus').textContent='Не удалось распознать карту. '+error.message;
+        }
+      });
       function updateExpeditionStart() {
         if (EXPEDITION_COLLECTED) return;
         const start = element('startExpedition');
@@ -279,7 +316,7 @@ WORKSPACE_SCRIPT = r'''
         start.disabled = !EXPEDITION_ENDPOINT || !ready;
         element('expeditionStatus').textContent = !EXPEDITION_ENDPOINT
           ? 'Для запуска новой экспедиции используйте интерактивный просмотрщик (main.py).'
-          : ready ? 'Предварительные наблюдения готовы. Запустите бурение, опробование, полевые измерения и поиск месторождений.'
+          : ready ? 'Предварительные наблюдения готовы. Запустите бурение, опробование и полевые измерения.'
           : 'Сначала соберите предварительные наблюдения или загрузите их вручную на вкладке 02.';
       }
       if (!EXPEDITION_COLLECTED) {
@@ -290,7 +327,7 @@ WORKSPACE_SCRIPT = r'''
         start.addEventListener('click', async () => {
           if (start.disabled) return;
           start.disabled = true;
-          element('expeditionStatus').textContent = 'Выполняется разведочная экспедиция и распознавание месторождений…';
+          element('expeditionStatus').textContent = 'Выполняется разведочная экспедиция…';
           try {
             const tables = Object.fromEntries(preliminaryTables.map(name=>[name, observations.tables[name] || []]));
             const response = await fetch(EXPEDITION_ENDPOINT, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(tables)});

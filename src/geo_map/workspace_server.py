@@ -19,6 +19,7 @@ from .viewer import build_viewer, _manual_observation_bundle
 from .observations import PRELIMINARY_TABLES, TABLE_FIELDS, save_preliminary_observations, save_observations
 from .server_import import import_observation_file
 from .observation_documents import MAX_DOCUMENT_BYTES
+from .recognition import save_recognition
 
 
 def expedition_input(data: dict, config: dict, preliminary: dict | None, payload: dict | None) -> dict:
@@ -98,18 +99,21 @@ def _persist_import(bundle: dict, output_directory: Path, expedition_collected: 
 
 def serve_workspace(data: dict[str, Any], observation_config: dict[str, Any],
                     observation_seed: int, collect_preliminary: Callable[[], dict],
-                    collect_expedition: Callable[[dict], Path], *,
+                    collect_expedition: Callable[[dict], dict],
+                    recognize_observations: Callable[[dict], dict], *,
                     port: int = 0, open_browser: bool = True,
                     output_directory: Path | None = None, mineral_catalog: dict | None = None) -> None:
-    """Serve explicit collection stages and authoritative file imports."""
+    """Serve explicit collection and recognition stages and authoritative file imports."""
     endpoint = "/collect/" + secrets.token_urlsafe(24)
     expedition_endpoint = "/expedition/" + secrets.token_urlsafe(24)
+    recognition_endpoint = "/recognition/" + secrets.token_urlsafe(24)
     import_endpoint = "/import/" + secrets.token_urlsafe(24)
     with TemporaryDirectory(prefix="geo-workspace-") as directory:
         initial = build_viewer(
             data, Path(directory) / "initial.html",
             observation_config=observation_config, observation_seed=observation_seed,
             collect_endpoint=endpoint, expedition_endpoint=expedition_endpoint,
+            recognition_endpoint=recognition_endpoint,
             import_endpoint=import_endpoint if output_directory is not None else None,
             expedition_collected=False,
         )
@@ -117,8 +121,34 @@ def serve_workspace(data: dict[str, Any], observation_config: dict[str, Any],
         preliminary = None
         active_bundle = _manual_observation_bundle(data,observation_config)
         expedition_collected = False
+        recognition_collected = False
         lock = threading.Lock()
         rocks=[{key:r[key] for key in ('id','name','color')} for r in data['rocks']]
+
+        def stage_view(bundle, *, expedition, recognition=None):
+            return build_viewer(
+                data, Path(directory)/('stage-'+secrets.token_hex(8)+'.html'),
+                observations=bundle, recognition=recognition,
+                preliminary_collected=True, expedition_collected=expedition,
+                expedition_endpoint=None if expedition else expedition_endpoint,
+                recognition_endpoint=recognition_endpoint,
+                import_endpoint=import_endpoint if output_directory is not None else None,
+                observation_seed=observation_seed, observation_config=observation_config,
+                mineral_catalog=mineral_catalog)
+
+        def persist_view(page):
+            if output_directory is not None:
+                dest=Path(output_directory)/'map_view.html'
+                temporary=dest.with_suffix('.tmp')
+                shutil.copyfile(page,temporary)
+                temporary.replace(dest)
+
+        def persist_bundle_metadata(bundle):
+            if output_directory is not None:
+                path_json=Path(output_directory)/'observations/observations.json'
+                temp=path_json.with_suffix('.tmp')
+                temp.write_text(json.dumps(bundle,ensure_ascii=False,indent=2,allow_nan=False),encoding='utf-8')
+                temp.replace(path_json)
 
         class Handler(BaseHTTPRequestHandler):
             def send_bytes(self, status: int, content: bytes, content_type: str) -> None:
@@ -149,10 +179,10 @@ def serve_workspace(data: dict[str, Any], observation_config: dict[str, Any],
                 self.send_bytes(200, html, "text/html; charset=utf-8")
 
             def do_POST(self) -> None:
-                nonlocal current, preliminary, expedition_collected, active_bundle
+                nonlocal current, preliminary, expedition_collected, recognition_collected, active_bundle
                 parts=urlsplit(self.path)
                 path=parts.path
-                if path not in {endpoint, expedition_endpoint, import_endpoint}:
+                if path not in {endpoint, expedition_endpoint, recognition_endpoint, import_endpoint}:
                     self.send_error(404)
                     return
                 with lock:
@@ -180,29 +210,23 @@ def serve_workspace(data: dict[str, Any], observation_config: dict[str, Any],
                                 else:
                                     merged['recognition_stale']=True
                                 # Build the replacement page first; no recalculation after an import.
-                                next_view=build_viewer(data,Path(directory)/('imported-'+secrets.token_hex(8)+'.html'),observations=merged,
-                                    preliminary_collected=True,expedition_collected=expedition_collected,
-                                    expedition_endpoint=expedition_endpoint if not expedition_collected else None,
-                                    import_endpoint=import_endpoint,observation_seed=observation_seed,
-                                    observation_config=observation_config,mineral_catalog=mineral_catalog)
+                                next_view=stage_view(merged,expedition=expedition_collected)
                                 _persist_import(merged,Path(output_directory),expedition_collected)
                                 active_bundle=merged
                                 if not expedition_collected:preliminary=merged
+                                recognition_collected=False
                                 current=next_view
                                 if expedition_collected:
                                     # Persist the same snapshot for opening offline, with old results hidden.
                                     try:
-                                        shutil.copyfile(next_view,Path(output_directory)/'map_view.html')
+                                        persist_view(next_view)
                                     except OSError as error:
                                         print(f'Не удалось обновить автономный HTML: {error}',flush=True)
                             self.send_json(200,{'ok':True,'result':result,'bundle':active_bundle})
                             return
                         if path == endpoint and preliminary is None and not expedition_collected:
                             result = collect_preliminary()
-                            current = build_viewer(data, Path(directory) / "preliminary.html", observations=result,
-                                                   preliminary_collected=True, expedition_collected=False,
-                                                   expedition_endpoint=expedition_endpoint,
-                                                   import_endpoint=import_endpoint if output_directory is not None else None)
+                            current = stage_view(result,expedition=False)
                             preliminary = active_bundle = result
                         elif path == expedition_endpoint and not expedition_collected:
                             body=self.read_body(64*1024*1024)
@@ -214,22 +238,37 @@ def serve_workspace(data: dict[str, Any], observation_config: dict[str, Any],
                                     raise ValueError('Наблюдения на странице устарели; обновите страницу')
                             else:
                                 tables=expedition_input(data,observation_config,preliminary,payload)
-                            current = collect_expedition(tables)
-                            expedition_collected = True
-                            if output_directory is not None:
-                                output=Path(output_directory)
-                                final_bundle=json.loads((output/'observations/observations.json').read_text(encoding='utf-8'))
-                                if active_bundle.get('import_log'):
-                                    final_bundle['import_log']=active_bundle['import_log']
-                                    path_json=output/'observations/observations.json'
-                                    temp=path_json.with_suffix('.tmp')
-                                    temp.write_text(json.dumps(final_bundle,ensure_ascii=False,indent=2,allow_nan=False),encoding='utf-8')
-                                    temp.replace(path_json)
-                                active_bundle=final_bundle
-                                recognition=json.loads((output/'recognition.json').read_text(encoding='utf-8'))
-                                current=build_viewer(data,current,observations=active_bundle,recognition=recognition,
-                                    preliminary_collected=True,expedition_collected=True,import_endpoint=import_endpoint,
-                                    observation_seed=observation_seed,mineral_catalog=mineral_catalog)
+                            final_bundle = collect_expedition(tables)
+                            if active_bundle.get('import_log'):
+                                final_bundle['import_log']=active_bundle['import_log']
+                                persist_bundle_metadata(final_bundle)
+                            next_view=stage_view(final_bundle,expedition=True)
+                            persist_view(next_view)
+                            active_bundle=final_bundle
+                            current=next_view
+                            expedition_collected=True
+                        elif path == recognition_endpoint:
+                            if not expedition_collected:
+                                raise ValueError('Сначала запустите разведочную экспедицию на вкладке 03')
+                            self.read_body(0)
+                            if not recognition_collected:
+                                # Only the canonical observations, including successful imports,
+                                # are passed to the recognizer. Never regenerate the expedition.
+                                bundle=dict(active_bundle)
+                                bundle.pop('recognition_stale',None)
+                                recognition=recognize_observations(bundle)
+                                next_view=stage_view(bundle,expedition=True,recognition=recognition)
+                                if output_directory is not None:
+                                    output=Path(output_directory)
+                                    save_recognition(recognition,output/'recognition.json')
+                                    save_recognition(recognition['reconstructed_map'],output/'reconstructed_map.json')
+                                    if active_bundle.get('recognition_stale'):
+                                        persist_bundle_metadata(bundle)
+                                    persist_view(next_view)
+                                active_bundle=bundle
+                                current=next_view
+                                recognition_collected=True
+                                print('Распознавание карты завершено. Результаты доступны на вкладках 04 и 05.',flush=True)
                     except (ValueError,KeyError,TypeError) as error:
                         self.send_json(400,{'ok':False,'error':str(error)})
                         return

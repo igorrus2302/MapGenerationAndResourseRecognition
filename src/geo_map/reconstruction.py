@@ -16,6 +16,7 @@ from .boreholes import point as borehole_point
 from .evidence_assessment import zone_assessment, load_settings, sample_quality, duplicate_quality
 from .geophysical_observations import geophysical_rows
 from .recognition_geometry import forecast_extensions
+from .recognition_boundaries import reconstruct_boundaries, connected_to_measurements
 from .prospect_profiles import is_ordinary_rule
 from .resource_estimates import (CoreDensities, estimate_zone_resources, reference_densities, summarize_resources,
     load_resource_settings, reference_density_ranges, estimate_local_density, reference_density_estimate, estimate_partial_zone_resources)
@@ -341,6 +342,8 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
     corridor = math.hypot(dx,dy) / 2
     adaptive = settings.get('adaptive_interpolation', False)
     interpolation_limits = {}
+    boundary_enabled = settings.get('boundary_reconstruction', False)
+    boundary_diagnostics = {}
     for mineral_id, mineral_targets in sorted(positive_targets.items()):
         rule = mineral_rules[mineral_id]
         threshold = rule['grade']['display_threshold']
@@ -488,6 +491,30 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
                     if grade>grades_by_cell[index] or (grade==grades_by_cell[index] and signal>fill_evidence[index]):
                         grades_by_cell[index]=grade;fill_evidence[index]=signal
                         fill_details[index]={'anchor_cell':anchor[0],'nearest_positive_distance_m':distance,'distance_factor':decay}
+        # Estimate the inside/outside contact in 3D from independent valid
+        # borehole sections. Unlike a shape envelope this field includes barren
+        # samples and can both extend and trim inferred regions.
+        if boundary_enabled and len(holes) >= 4 and is_ordinary_rule(rule):
+            contour, excluded = reconstruct_boundaries(
+                grid, points_by_slice, predicted, negative_cells, support, threshold,
+                survey_spacing, settings['quality_factors']['not_checked']*.75)
+            added = set(contour)-set(predicted)
+            for index in excluded:
+                predicted.pop(index, None)
+            for index,(status,ids,grade,spread,signal,details) in contour.items():
+                predicted[index] = (status,ids)
+                grades_by_cell[index] = grade
+                grade_spread_by_cell[index] = spread
+                fill_evidence[index] = signal
+                fill_details[index] = details
+            reachable = connected_to_measurements(grid,predicted) if contour or excluded else set(predicted)
+            islands = set(predicted)-reachable
+            for index in islands:
+                predicted.pop(index)
+            boundary_diagnostics[mineral_id] = {
+                'contour_supported_cells': len(set(contour)&reachable),
+                'added_cells': len(added&reachable),
+                'excluded_cells': len(excluded), 'disconnected_cells_removed':len(islands)}
         # Connected regions, with the same measured interval joining diagonal cells.
         by_target = defaultdict(set)
         for index,(status,ids) in predicted.items():
@@ -508,6 +535,7 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
                 for other in sorted(adjacent & remaining):
                     remaining.remove(other); queue.append(other)
             evidence = [target_lookup[tid] for tid in sorted(ids)]
+            component_set = set(component)
             axes = [grid.axes(i) for i in component]
             bounds = [(round(min(p[k] for p in axes)*step,4), round((max(p[k] for p in axes)+1)*step,4))
                       for k,step in enumerate(grid.steps)]
@@ -557,6 +585,11 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
                                                  for t in evidence],
                           'signals': sorted({s for t in evidence for s in t['supporting_signals']}),
                           'bounds_m': {'x': bounds[0], 'y': bounds[1], 'elevation': [top-bounds[2][1],top-bounds[2][0]]},
+                          'boundary_model': {'surface_cell_count': sum(
+                              len(tuple(grid.neighbors(i))) < 6 or any(n not in component_set for n in grid.neighbors(i))
+                              for i in component),
+                              'contour_supported_cell_count': sum(fill_details[i].get('method') == 'three_dimensional_assay_indicator_contour' for i in component),
+                              'resolution_m': list(grid.steps), 'estimated_not_measured': True},
                           'observed_cell_count': observed, 'interpolated_cell_count': interpolated,
                           'forecast_cell_count': forecast,
                           'forecast_models': [{**forecast_details[tid], 'forecast_cell_count': sum(
@@ -580,6 +613,9 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
             'soil_anomalies': [t for t in targets if t['kind']=='soil_anomaly'],
             'parameters': {'resource_assessment':resource_settings, 'geology_radius_m': geology_radius,'mineral_radius_m': mineral_radius,
                            'adaptive_interpolation': adaptive,
+                           'boundary_reconstruction': boundary_enabled,
+                           'boundary_method': 'three_dimensional_assay_indicator_contour',
+                           'boundary_diagnostics_by_mineral': boundary_diagnostics,
                            'adaptive_forecast': settings.get('adaptive_forecast', False),
                            'interpolation_limits_by_mineral': {mid: {'maximum_radius_m': max(v[0] for v in limits),
                                'maximum_corridor_m': max(v[1] for v in limits)} for mid, limits in interpolation_limits.items()},

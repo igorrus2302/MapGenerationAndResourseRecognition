@@ -81,7 +81,7 @@ def parse_args() -> argparse.Namespace:
         help="Зафиксировать seed; без параметра seed выбирается случайно",
     )
     parser.add_argument("--batch", action="store_true",
-                        help="Сразу сформировать и сохранить всю экспедицию без интерактивного запуска")
+                        help="Сразу выполнить экспедицию и распознавание без интерактивного запуска")
     parser.add_argument("--port", type=int, default=0,
                         help="Порт локального просмотрщика (0 — выбрать свободный)")
     parser.add_argument("--no-browser", action="store_true",
@@ -120,15 +120,18 @@ def main() -> None:
         print("Для запуска разведочной экспедиции нажмите кнопку на вкладке 03.", flush=True)
         return preliminary
 
-    def collect(preliminary_tables=None) -> Path:
+    def collect(preliminary_tables=None) -> dict:
         return run_expedition(data, args.output, observation_config, observation_seed,
                               mineral_catalog, rock_catalog, preliminary_collected=not args.batch,
-                              preliminary_tables=preliminary_tables)
+                              preliminary_tables=preliminary_tables, recognize_immediately=args.batch)
+
+    def recognize_observations(observations: dict) -> dict:
+        return recognize_deposits(observations, mineral_catalog, rock_catalog=rock_catalog)
 
     if args.batch:
         collect()
     else:
-        serve_workspace(data, observation_config, observation_seed, collect_preliminary, collect,
+        serve_workspace(data, observation_config, observation_seed, collect_preliminary, collect, recognize_observations,
                         port=args.port, open_browser=not args.no_browser,
                         output_directory=args.output, mineral_catalog=mineral_catalog)
 
@@ -167,16 +170,13 @@ def prepare_run_output(data: dict, output: Path, *, input_paths: tuple[Path | No
 
 def run_expedition(data: dict, output: Path, observation_config: dict, observation_seed: int,
                    mineral_catalog: dict, rock_catalog: dict, *, preliminary_collected: bool,
-                   preliminary_tables: dict | None = None) -> Path:
-    """Generate all dependent stages after collection is requested, and persist the result."""
+                   preliminary_tables: dict | None = None, recognize_immediately: bool = False) -> dict:
+    """Collect and persist observations; only explicit batch mode also recognizes them."""
     observations = generate_observations(data, observation_config, seed=observation_seed,
                                          mineral_catalog=mineral_catalog, preliminary_tables=preliminary_tables)
-    recognition = recognize_deposits(observations, mineral_catalog, rock_catalog=rock_catalog)
     map_path = save_map(data, output / "map.json")
     observation_path = save_observations(observations, output / "observations")
     export_observation_documents(observations, output / "observations" / "documents")
-    recognition_path = save_recognition(recognition, output / "recognition.json")
-    reconstruction_path = save_recognition(recognition["reconstructed_map"], output / "reconstructed_map.json")
     internal_directory = output / "internal"
     internal_directory.mkdir(parents=True, exist_ok=True)
     (internal_directory / "expedition_run.json").write_text(
@@ -184,10 +184,6 @@ def run_expedition(data: dict, output: Path, observation_config: dict, observati
                     "observation_config": observation_config}, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
-    viewer_path = build_viewer(data, output / "map_view.html", observations=observations, recognition=recognition,
-                               observation_config=observation_config, observation_seed=observation_seed,
-                               preliminary_collected=preliminary_collected, mineral_catalog=mineral_catalog)
-
     dimensions = data["dimensions"]
     statistics = data["statistics"]
     print("Истинная карта и разведочная экспедиция готовы")
@@ -217,6 +213,17 @@ def run_expedition(data: dict, output: Path, observation_config: dict, observati
     print(f"Контрольных проб: {observations['summary']['qc_sample_count']}")
     print(f"Наблюдения: {observation_path}")
     print(f"Файлы отдельных объектов: {observation_path.parent / 'objects' / 'index.json'}")
+    if not recognize_immediately:
+        print("Для распознавания карты нажмите кнопку на вкладке 04.", flush=True)
+        return observations
+
+    # --batch explicitly requests every stage without a browser.
+    recognition = recognize_deposits(observations, mineral_catalog, rock_catalog=rock_catalog)
+    recognition_path = save_recognition(recognition, output / "recognition.json")
+    reconstruction_path = save_recognition(recognition["reconstructed_map"], output / "reconstructed_map.json")
+    viewer_path = build_viewer(data, output / "map_view.html", observations=observations, recognition=recognition,
+                               observation_config=observation_config, observation_seed=observation_seed,
+                               preliminary_collected=preliminary_collected, mineral_catalog=mineral_catalog)
     print(f"Минерализованных интервалов: {recognition['summary']['mineralized_intervals']}")
     print(f"Почвенных аномалий: {recognition['summary']['soil_anomalies']}")
     print(f"Перспективных участков без прямого подтверждения: {recognition['summary']['prospective_area_count']}")
@@ -229,7 +236,7 @@ def run_expedition(data: dict, output: Path, observation_config: dict, observati
     print(f"Реконструированная карта: {reconstruction_path}")
     print(f"Выделено пространственных рудных зон: {recognition['reconstructed_map']['summary']['mineral_zone_count']}")
     print(f"Просмотр: {viewer_path}", flush=True)
-    return viewer_path
+    return observations
 
 
 if __name__ == "__main__":
