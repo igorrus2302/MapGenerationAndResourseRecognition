@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from geo_map.observations import TABLE_FIELDS, TruthSampler, generate_observations, save_observations, with_magnetic_log_schema
+from geo_map.observations import TABLE_FIELDS, TruthSampler, generate_observations, save_observations, with_magnetic_log_schema, _plan_holes
 from geo_map.viewer import build_viewer
 
 
@@ -163,6 +163,20 @@ class ObservationTests(unittest.TestCase):
         second = generate_observations(changed, self.config, seed=9)
         self.assertEqual(first["tables"]["borehole_collars"], second["tables"]["borehole_collars"])
         self.assertEqual(first["plan"], second["plan"])
+
+    def test_stratified_hybrid_reserves_even_coverage(self) -> None:
+        dimensions = {"width_m": 1000, "height_m": 1000, "depth_m": 500}
+        drilling = {"layout": "hybrid", "coverage_layout": "stratified",
+                    "hole_count": 48, "random_fraction": .75, "depth_m": 300,
+                    "orientations": [{"dip_deg": -90}, {"dip_deg": -60, "azimuth_deg": 90}]}
+        holes = _plan_holes(dimensions, drilling, seed=23)
+        self.assertEqual(len(holes), 48)
+        self.assertEqual(holes, _plan_holes(dimensions, drilling, seed=23))
+        coverage = holes[:36]
+        self.assertTrue(all(h["dip_deg"] == -90 for h in coverage))
+        tiles = {(int(h["x_m"] / 1000 * 6), int(h["y_m"] / 1000 * 6)) for h in coverage}
+        self.assertEqual(tiles, {(x, y) for x in range(6) for y in range(6)})
+        self.assertTrue(any(h["dip_deg"] != -90 for h in holes[36:]))
 
     def test_invalid_plans_probabilities_and_units_are_rejected(self) -> None:
         for key, value in (("depth_m", 31), ("sample_length_m", 0)):

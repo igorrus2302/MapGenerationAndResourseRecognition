@@ -9,12 +9,14 @@ import math
 from collections import Counter, defaultdict, deque
 from dataclasses import dataclass
 from itertools import combinations
+from statistics import median
 from typing import Any
 
 from .boreholes import point as borehole_point
 from .evidence_assessment import zone_assessment, load_settings, sample_quality, duplicate_quality
 from .geophysical_observations import geophysical_rows
 from .recognition_geometry import forecast_extensions
+from .prospect_profiles import is_ordinary_rule
 from .resource_estimates import (CoreDensities, estimate_zone_resources, reference_densities, summarize_resources,
     load_resource_settings, reference_density_ranges, estimate_local_density, reference_density_estimate, estimate_partial_zone_resources)
 
@@ -95,12 +97,12 @@ def _interpolate(points, x, y, radius):
     return round(sum(w*v for w,v in weighted) / sum(w for w,v in weighted), 4)
 
 
-def _bracketed(xyz, positive_points, corridor):
+def _bracketed(xyz, positive_points, corridor, max_gap=math.inf):
     """Avoid expanding a body beyond the interval between two positive sites."""
     for a, b in combinations(positive_points, 2):
         direction = tuple(v-u for u,v in zip(a,b))
         squared_length = sum(v*v for v in direction)
-        if squared_length < 1e-12:
+        if squared_length < 1e-12 or squared_length > max_gap**2:
             continue
         fraction = sum((p-u)*v for p,u,v in zip(xyz,a,direction)) / squared_length
         if 0 <= fraction <= 1:
@@ -108,6 +110,31 @@ def _bracketed(xyz, positive_points, corridor):
             if math.dist(xyz, projection) <= corridor:
                 return True
     return False
+
+
+def _interpolation_limits(entries, grid, radius, corridor):
+    """Adapt horizontal interpolation to observed spacing at this elevation.
+
+    Two distinct sites must bracket a prediction. Cap the gap and corridor
+    independently so clustered points and large unobserved areas cannot create
+    unbounded extensions. Small campaigns retain the conservative legacy limits.
+    """
+    sites = defaultdict(list)
+    for position, site, *_ in entries:
+        sites[site].append(position[:2])
+    if len(sites) < 4:
+        return radius, corridor, math.inf
+    centers = [tuple(sum(p[k] for p in points) / len(points) for k in (0, 1))
+               for points in sites.values()]
+    spacing = median(min(math.dist(p, q) for j, q in enumerate(centers) if i != j)
+                     for i, p in enumerate(centers))
+    nominal = math.sqrt(grid.width * grid.height / len(centers))
+    spacing = max(nominal * .5, min(nominal * 1.25, spacing))
+    step = max(grid.steps[:2])
+    search = max(radius, min(8 * step, 1.25 * spacing))
+    width = max(corridor, min(2 * step, .32 * spacing))
+    gap = max(2 * radius, min(12 * step, 1.8 * spacing))
+    return search, width, gap
 
 
 def _valid_assay(row, failed):
@@ -312,6 +339,8 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
         density_cache[index]=density
         return density
     corridor = math.hypot(dx,dy) / 2
+    adaptive = settings.get('adaptive_interpolation', False)
+    interpolation_limits = {}
     for mineral_id, mineral_targets in sorted(positive_targets.items()):
         rule = mineral_rules[mineral_id]
         threshold = rule['grade']['display_threshold']
@@ -393,19 +422,24 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
                 continue  # Interpolation requires at least two independent sites.
             if not positives:
                 continue
+            local_radius, local_corridor, max_gap = (
+                _interpolation_limits(points_by_slice[layer], grid, mineral_radius, corridor)
+                if adaptive and is_ordinary_rule(rule) else (mineral_radius, corridor, math.inf)
+            )
+            interpolation_limits.setdefault(mineral_id, []).append((local_radius, local_corridor))
             for index in range(layer*plane, (layer+1)*plane):
                 if index in predicted or index in negative_cells or support[index] == -1:
                     continue
                 xyz = grid.center(index)
-                if all(math.dist(xyz,p[0]) > mineral_radius for p in positives):
+                if all(math.dist(xyz,p[0]) > local_radius for p in positives):
                     continue
                 nearest = {}
                 for p, site, grade, target_id, quality in points_by_slice[layer]:
                     distance = math.dist(xyz,p)
-                    if distance <= mineral_radius and (site not in nearest or distance < nearest[site][0]):
+                    if distance <= local_radius and (site not in nearest or distance < nearest[site][0]):
                         nearest[site] = distance,grade,target_id,p,quality
                 yes = [entry for entry in nearest.values() if entry[2] and entry[4]>=settings['quality_factors']['not_checked']*.75]
-                if len(yes) < 2 or not _bracketed(xyz, [entry[3] for entry in yes], corridor):
+                if len(yes) < 2 or not _bracketed(xyz, [entry[3] for entry in yes], local_corridor, max_gap):
                     continue
                 # Nearby measured negative intervals prevent bridging over them.
                 if any(d <= min(p[0] for p in yes) for d,_,tid,_,_ in nearest.values() if tid is None):
@@ -418,8 +452,9 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
                     grade_spread_by_cell[index]=math.sqrt(sum(w*(entry[1]-grade)**2 for w,entry in zip(weights,nearest.values()))/sum(weights))
                     positive_signal=sum(w*fill_evidence.get(grid.index(*entry[3]),0.) for w,entry in zip(weights,nearest.values()) if entry[2])/sum(weights)
                     near=min(entry[0] for entry in yes)
-                    fill_evidence[index]=positive_signal*(.65+.35*max(0.,1-near/mineral_radius))
-                    fill_details[index]={'weighted_positive_support':positive_signal,'nearest_positive_distance_m':near}
+                    fill_evidence[index]=positive_signal*(.65+.35*max(0.,1-near/local_radius))
+                    fill_details[index]={'weighted_positive_support':positive_signal,'nearest_positive_distance_m':near,
+                                         'interpolation_radius_m':local_radius}
         target_lookup = {t['target_id']: t for t in mineral_targets}
         # Distinguish bounded shape hypotheses (3) from multi-site interpolation (1)
         # and actual positive intersections (2). Mixed coarse blocks retain direct evidence.
@@ -433,7 +468,8 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
             tid = target['target_id']
             candidates, details = forecast_extensions(
                 grid, target, rule, anchors_by_target[tid], lithology, support, rock_index,
-                negative_cells, negative_by_slice, survey_spacing)
+                negative_cells, negative_by_slice, survey_spacing,
+                adaptive=settings.get('adaptive_forecast', False) and len(holes) >= 4 and is_ordinary_rule(rule))
             if details and candidates:
                 forecast_details[tid] = details
             for index, grade in candidates.items():
@@ -543,6 +579,10 @@ def reconstruct_map(observations: dict[str, Any], targets: list[dict[str, Any]],
             'mineral_zones': zones, 'mineral_deposit_estimates': deposit_estimates,
             'soil_anomalies': [t for t in targets if t['kind']=='soil_anomaly'],
             'parameters': {'resource_assessment':resource_settings, 'geology_radius_m': geology_radius,'mineral_radius_m': mineral_radius,
+                           'adaptive_interpolation': adaptive,
+                           'adaptive_forecast': settings.get('adaptive_forecast', False),
+                           'interpolation_limits_by_mineral': {mid: {'maximum_radius_m': max(v[0] for v in limits),
+                               'maximum_corridor_m': max(v[1] for v in limits)} for mid, limits in interpolation_limits.items()},
                            'minimum_interpolation_sites': 2, 'mineral_corridor_m': corridor, 'rock_codes': '0=unknown; 1-based index into rock_catalog',
                            'support_codes': '-1=above_surface; 0=unknown; 1=interpolated; 2=intersects_observation',
                            'mineral_support_codes': '0=unclassified; 1=multi_site_interpolation; 2=positive_intersection; 3=shape_hypothesis',

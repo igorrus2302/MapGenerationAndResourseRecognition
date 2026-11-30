@@ -62,7 +62,7 @@ def _local_support(target, xyz, horizontal_step):
 
 
 def forecast_extensions(grid, target, rule, anchors, lithology, support, rock_codes,
-                        negative_cells, negative_by_slice, survey_spacing):
+                        negative_cells, negative_by_slice, survey_spacing, *, adaptive=False):
     """Return connected hypothetical cells and model grades for one measured target.
 
     Anchors are intersections of accepted above-threshold samples with model cells.
@@ -99,6 +99,18 @@ def forecast_extensions(grid, target, rule, anchors, lithology, support, rock_co
     strength = 0.8 + .2*min(2., max(1., grade/threshold))
     lateral = min(cap, max(1.15*h, length*lateral_factor)*strength)
     vertical = min(3*dz, max(.55*dz, length*vertical_factor))
+    if adaptive:
+        # Wider, but bounded, hypotheses for well-supported intervals in ordinary
+        # synthetic deposits. The actual intersection and shape class determine
+        # anisotropy; the observed survey spacing sets the outer scale. Thin
+        # layers can extend laterally without creating thick fictitious bodies.
+        lateral_cap = min(6*h, max(h, survey_spacing*.8))
+        lateral_floor = h
+        if 'adjacent_positive_samples' in signals and grade >= 1.25*threshold:
+            lateral_floor = min(lateral_cap, survey_spacing*.40) * min(1., lateral_factor/1.8)
+        lateral = min(lateral_cap, max(lateral, lateral_floor, length*lateral_factor*strength))
+        vertical = min(4*dz, max(vertical, length*vertical_factor))
+        cap = lateral_cap
     axes = _fault_axes(target) if geometry == 'steep_vein' else None
     oriented = axes is not None
     if oriented:
@@ -147,5 +159,6 @@ def forecast_extensions(grid, target, rule, anchors, lithology, support, rock_co
                 queue.append(neighbor)
     details = {'target_id': target['target_id'], 'geometry': geometry, 'fault_oriented': oriented,
                'measured_interval_m': length, 'evidence_scale': scale, 'extra_radii_m': [round(p, 3) for p in pads],
-               'compatible_rock_ids': sorted(relevant), 'candidate_cell_count': len(connected)}
+               'compatible_rock_ids': sorted(relevant), 'candidate_cell_count': len(connected),
+               'adaptive_geometry': adaptive}
     return connected, details

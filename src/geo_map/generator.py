@@ -169,6 +169,8 @@ def _validate_config(config: dict[str, Any]) -> None:
         or int(count_low) < 0
     ):
         raise ValueError("Количество месторождений не может быть отрицательным")
+    if count_high > 4:
+        raise ValueError("На карте допускается не более четырёх месторождений")
     for key in (
         "shape_irregularity",
         "vertical_irregularity",

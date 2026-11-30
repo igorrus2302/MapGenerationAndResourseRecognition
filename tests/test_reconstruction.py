@@ -7,6 +7,7 @@ from test_observations import ROOT, campaign_config, small_map
 from geo_map.observations import generate_observations
 from geo_map.recognition import recognize_deposits
 from geo_map.recognition_geometry import forecast_extensions
+from geo_map.evidence_assessment import load_settings
 from geo_map.reconstruction import Grid
 from geo_map.resource_estimates import grade_mass_fraction, summarize_resources
 
@@ -123,6 +124,23 @@ class ReconstructionTests(unittest.TestCase):
         east = forecast()
         self.assertGreater(max(abs(x-10) for x,y,z in east),max(abs(y-10) for x,y,z in east))
 
+    def test_adaptive_shape_expands_supported_thin_layer_without_crossing_negatives(self):
+        grid = Grid(400,400,0,-100,40,40,10)
+        seed = grid.flat(20,20,4)
+        target = {'target_id':'T', 'from_m':40., 'to_m':50., 'threshold':.1,
+                  'supporting_signals':['host_rock','adjacent_positive_samples'],
+                  'geology':{},'center_xyz_m':[205,205,45]}
+        rule = {'geological_model':{'geometry':'thin_seam','host_rock_ids':['a']}}
+        blocked = grid.flat(21,20,4)
+        args = (grid,target,rule,[(seed,grid.center(seed),.6)], [1]*grid.size,[1]*grid.size,
+                {'a':1},{blocked},{4:[grid.center(blocked)]},150)
+        legacy,_ = forecast_extensions(*args)
+        adaptive,details = forecast_extensions(*args,adaptive=True)
+        self.assertGreater(len(adaptive),len(legacy))
+        self.assertEqual({grid.axes(i)[2] for i in adaptive},{4})
+        self.assertNotIn(blocked,adaptive)
+        self.assertTrue(details['adaptive_geometry'])
+
     def test_adjacent_positive_independent_holes_form_one_zone(self):
         rows = self.bundle['tables']['borehole_assays']
         for row in rows:
@@ -140,6 +158,37 @@ class ReconstructionTests(unittest.TestCase):
         self.assertEqual(estimate['multi_site_zone_count'], 1)
         self.assertEqual(estimate['single_site_zone_count'], 0)
         self.assertEqual(estimate['zone_ids'], [zone['zone_id']])
+
+    def test_adaptive_interpolation_bridges_only_supported_sites(self):
+        config = campaign_config()
+        config['drilling']['holes'] += [
+            {'hole_id':'BH-003','x_m':5,'y_m':5},
+            {'hole_id':'BH-004','x_m':15,'y_m':5},
+        ]
+        bundle = generate_observations(small_map(), config, seed=1)
+        bundle['campaign'].update(width_m=400, height_m=400)
+        holes = bundle['tables']['borehole_collars']
+        for hole, (x,y) in zip(holes, [(75,100),(225,100),(75,300),(225,300)]):
+            hole.update(x_m=x,y_m=y)
+        for row in bundle['tables']['borehole_assays']:
+            row.update(result_qualifier=None, result_value=.6 if row['hole_id'] in ('BH-001','BH-002') and row['from_m']<10 else 0.)
+        settings = load_settings()
+        settings.update(adaptive_interpolation=False, adaptive_forecast=False)
+        legacy = recognize_deposits(bundle, self.catalog, assessment_settings=settings)['reconstructed_map']
+        settings['adaptive_interpolation'] = True
+        adaptive = recognize_deposits(bundle, self.catalog, assessment_settings=settings)['reconstructed_map']
+        self.assertGreater(adaptive['summary']['interpolated_mineral_cells'], legacy['summary']['interpolated_mineral_cells'])
+        self.assertEqual(adaptive['summary']['observed_mineral_cells'], legacy['summary']['observed_mineral_cells'])
+        self.assertEqual(adaptive['summary']['mineral_zone_count'], 1)
+        # An actual barren path between the two positive sites obstructs interpolation.
+        holes[2].update(x_m=150,y_m=100)
+        blocked = recognize_deposits(bundle, self.catalog, assessment_settings=settings)['reconstructed_map']
+        dims = blocked['dimensions']
+        grid = Grid(dims['width_m'],dims['height_m'],dims['top_elevation_m'],dims['bottom_elevation_m'],
+                    dims['width_cells'],dims['height_cells'],dims['depth_cells'])
+        negative = grid.index(150,100,5)
+        self.assertIsNotNone(negative)
+        self.assertNotIn(negative, {i for zone in blocked['mineral_zones'] for i,_ in zone['cells']})
 
     def test_deposit_count_groups_disconnected_zones_by_mineral(self):
         # Move the second observation far enough away that interpolation cannot link

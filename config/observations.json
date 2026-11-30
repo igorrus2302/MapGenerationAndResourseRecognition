@@ -5,14 +5,17 @@
   "ideal": false,
   "drilling": {
     "layout": "hybrid",
-    "hole_count": 25,
-    "random_fraction": 0.4,
+    "hole_count": 64,
+    "random_fraction": 0.75,
+    "coverage_layout": "stratified",
     "depth_mode": "to_bottom",
     "depth_m": 300,
     "sample_length_m": 5,
     "orientations": [
       {"azimuth_deg": 0, "dip_deg": -90},
+      {"azimuth_deg": 0, "dip_deg": -90},
       {"azimuth_deg": 90, "dip_deg": -60},
+      {"azimuth_deg": 0, "dip_deg": -90},
       {"azimuth_deg": 270, "dip_deg": -60}
     ]
   },

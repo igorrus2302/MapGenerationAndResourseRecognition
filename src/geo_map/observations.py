@@ -86,6 +86,8 @@ def _validate_config(config: dict[str, Any], dimensions: dict[str, Any], surface
                                   "drilling.random_fraction", positive=True)
         if random_fraction >= 1:
             raise ValueError("drilling.random_fraction должна быть меньше 1")
+        if drilling.get("coverage_layout", "random") not in {"random", "stratified"}:
+            raise ValueError("drilling.coverage_layout: допустимы random, stratified")
     if layout == "manual":
         holes = drilling.get("holes", [])
         if not holes:
@@ -163,17 +165,33 @@ def _plan_holes(dimensions: dict[str, Any], drilling: dict[str, Any], seed: int,
     width, height = dimensions["width_m"], dimensions["height_m"]
     columns = max(1, min(count, math.ceil(math.sqrt(count * width / height))))
     rows = math.ceil(count / columns)
+    # A protected reconnaissance network covers the whole synthetic map. Jitter
+    # within each tile prevents systematic alignment with the generator's grid.
+    stratified = layout == "hybrid" and drilling.get("coverage_layout") == "stratified"
+    if stratified:
+        coverage_count = min(count - 1, max(1, math.floor(count * drilling.get("random_fraction", DEFAULT_RANDOM_FRACTION) + .5))) if count > 1 else 1
+        coverage_columns = max(1, min(coverage_count, math.ceil(math.sqrt(coverage_count * width / height))))
+        coverage_rows = math.ceil(coverage_count / coverage_columns)
+    vertical_pattern = next((i for i, angle in enumerate(angles) if angle["dip_deg"] == -90), None)
     holes = []
     for index in range(count):
         rng = _rng(seed, "plan", index)
-        (xmin, xmax), (ymin, ymax) = bounds[index % len(bounds)]
-        if layout in {"random", "hybrid"}:
+        pattern = index % len(bounds)
+        if stratified and index < coverage_count and vertical_pattern is not None:
+            pattern = vertical_pattern
+        (xmin, xmax), (ymin, ymax) = bounds[pattern]
+        if stratified and index < coverage_count:
+            row, column = divmod(index, coverage_columns)
+            row_count = min(coverage_columns, coverage_count - row * coverage_columns)
+            fx = (column + rng.uniform(.25, .75)) / row_count
+            fy = (row + rng.uniform(.25, .75)) / coverage_rows
+        elif layout in {"random", "hybrid"}:
             fx, fy = rng.uniform(0.05, 0.95), rng.uniform(0.05, 0.95)
         else:
             fx = ((index % columns) + 0.5) / columns
             fy = ((index // columns) + 0.5) / rows
         holes.append({"hole_id": f"BH-{index + 1:03d}", "x_m": xmin + fx * (xmax - xmin),
-                      "y_m": ymin + fy * (ymax - ymin), "depth_m": lengths[index % len(lengths)], **angles[index % len(angles)]})
+                      "y_m": ymin + fy * (ymax - ymin), "depth_m": lengths[pattern], **angles[pattern]})
     if layout == "hybrid" and geophysical_channels:
         target_boreholes(holes, bounds, dimensions, geophysical_channels,
                          drilling.get("random_fraction", DEFAULT_RANDOM_FRACTION))
@@ -415,6 +433,7 @@ def generate_observations(truth_map: dict[str, Any], config: dict[str, Any], see
     }
     if drilling.get("layout") == "hybrid":
         bundle["plan"]["random_fraction"] = drilling.get("random_fraction", DEFAULT_RANDOM_FRACTION)
+        bundle["plan"]["coverage_layout"] = drilling.get("coverage_layout", "random")
         bundle["drilling_targets"] = {hole["hole_id"]: hole["target"] for hole in holes if "target" in hole}
     bundle["borehole_sources"] = describe_borehole_sources(bundle)
     return bundle

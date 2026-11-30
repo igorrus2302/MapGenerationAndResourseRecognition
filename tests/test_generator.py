@@ -123,13 +123,20 @@ class GeneratorTests(unittest.TestCase):
             all(deposit["origin"] == "generated" for deposit in self.generated["deposits"])
         )
 
-    def test_default_map_has_more_and_larger_deposits(self) -> None:
-        self.assertEqual(self.config["deposit_generation"]["count"], [5, 8])
-        self.assertGreaterEqual(len(self.generated["deposits"]), 5)
+    def test_default_map_has_at_most_four_larger_deposits(self) -> None:
+        self.assertEqual(self.config["deposit_generation"]["count"], [3, 4])
+        self.assertGreaterEqual(len(self.generated["deposits"]), 3)
+        self.assertLessEqual(len(self.generated["deposits"]), 4)
         self.assertGreaterEqual(self.generated["statistics"]["mineralized_cell_count"], 500)
         copper = next(m for m in self.config["minerals"] if m["id"] == "copper")
-        self.assertGreaterEqual(copper["radius_x_m"][0], 95)
-        self.assertGreaterEqual(copper["radius_y_m"][0], 80)
+        self.assertGreaterEqual(copper["radius_x_m"][0], 160)
+        self.assertGreaterEqual(copper["radius_y_m"][0], 130)
+
+    def test_more_than_four_deposits_are_rejected(self) -> None:
+        config = deepcopy(self.config)
+        config["deposit_generation"]["count"] = [3, 5]
+        with self.assertRaisesRegex(ValueError, "не более четырёх"):
+            generate_map(config, seed=123)
 
     def test_selection_reuses_eligible_types_only_when_needed(self) -> None:
         types = [{"id": "a", "weight": 1}, {"id": "b", "weight": 1}]

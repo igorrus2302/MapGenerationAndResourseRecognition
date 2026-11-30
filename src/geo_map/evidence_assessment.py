@@ -22,6 +22,9 @@ def clamp(value):
 
 def load_settings(settings=None):
     settings = json.loads(DEFAULT_SETTINGS.read_text(encoding='utf-8')) if settings is None else settings
+    for key in ('adaptive_interpolation', 'adaptive_forecast'):
+        if not isinstance(settings.get(key, False), bool):
+            raise ValueError(f'{key} должен быть логическим значением')
     for key, names in [('target_weights',TARGET_FAMILIES),('prospect_weights',PROSPECT_FAMILIES),
                        ('quality_factors',('pass','not_checked','warning')),
                        ('conflict_penalties',('incompatible_lithology','incompatible_core','laboratory_warning','laboratory_fail'))]:

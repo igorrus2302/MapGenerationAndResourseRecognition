@@ -311,7 +311,7 @@ WORKSPACE_SCRIPT = r'''
       const hybridDrilling = observations.plan.layout === 'hybrid';
       const drillingTargets = new Map(Object.entries(observations.drilling_targets ?? {}));
       const drillingKinds = {
-        random: {label: 'Случайное размещение', color: '#355d48'},
+        random: {label: observations.plan.coverage_layout === 'stratified' ? 'Фоновая разведка' : 'Случайное размещение', color: '#355d48'},
         magnetic: {label: 'Магнитная аномалия', color: '#b45d15'},
         gamma: {label: 'Повышенный гамма-фон', color: '#783fb3'}
       };

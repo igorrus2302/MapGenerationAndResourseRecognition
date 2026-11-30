@@ -1,5 +1,7 @@
 {
   "version": "1.0",
+  "adaptive_interpolation": true,
+  "adaptive_forecast": true,
   "target_weights": {
     "assay": 48,
     "geology": 18,
