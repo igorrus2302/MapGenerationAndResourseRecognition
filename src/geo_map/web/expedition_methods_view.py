@@ -172,6 +172,8 @@ METHODS_SCRIPT = r'''
       element('trenchSelect').innerHTML = trenches.map(row => `<option value="${escape(row.trench_id)}">${escape(row.trench_id)}</option>`).join('');
       element('trenchSelect').disabled = !trenches.length;
       element('trenchProfileAnalyte').innerHTML = analyteOptions;
+      const trenchPlacementLabels = {soil: 'почвенная аномалия', contact: 'предполагаемый контакт пород', outcrop: 'обнажение',
+        follow_up: 'проверка продолжения зоны', background: 'фоновый участок', coverage: 'равномерное покрытие'};
       function drawTrenches() {
         const frame = mapFrame();
         let markup = frame.markup;
@@ -186,7 +188,8 @@ METHODS_SCRIPT = r'''
           element('trenchProfile').innerHTML = '';
           return;
         }
-        element('trenchCaption').textContent = `${selectedTrench} · длина ${number(trench.surveyed_length_m)} м · глубина ${number(trench.depth_m)} м · ширина ${number(trench.width_m)} м`;
+        const placement = observations.plan?.methods?.trenches?.placements?.[selectedTrench];
+        element('trenchCaption').textContent = `${selectedTrench} · длина ${number(trench.surveyed_length_m)} м · глубина ${number(trench.depth_m)} м · ширина ${number(trench.width_m)} м` + (trenchPlacementLabels[placement] ? ` · ${trenchPlacementLabels[placement]}` : '');
         const logs = (tables.trench_intervals || []).filter(row => row.trench_id === selectedTrench);
         const assays = (tables.trench_samples || []).filter(row => row.trench_id === selectedTrench && row.analyte === element('trenchProfileAnalyte').value);
         const scale = 600 / trench.surveyed_length_m;

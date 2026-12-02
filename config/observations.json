@@ -85,8 +85,8 @@
   },
   "trenches": {
     "enabled": true,
-    "layout": "grid",
-    "trench_count": 3,
+    "layout": "adaptive",
+    "trench_count": 5,
     "length_m": 300,
     "azimuth_deg": 90,
     "depth_m": 2,

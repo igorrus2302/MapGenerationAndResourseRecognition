@@ -418,6 +418,9 @@ if (!observations) {
     get('trenchSelect').value = identifier;
     get('trenchSelect').fire('change');
     assert.match(get('trenchCaption').textContent, new RegExp(identifier));
+    if (observations.plan.methods?.trenches?.placements?.[identifier] === 'background') {
+      assert.match(get('trenchCaption').textContent, /фоновый участок/);
+    }
     assert.equal(get('observationTrenchFilter').value, identifier);
     const firstTrench = observations.tables.trenches[0].trench_id;
     get('observationTrenchFilter').value = firstTrench;

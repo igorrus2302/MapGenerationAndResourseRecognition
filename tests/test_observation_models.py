@@ -8,7 +8,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from test_observations import campaign_config, small_map
-from geo_map.observations.observations import generate_observations, save_observations
+from geo_map.observations.observations import PRELIMINARY_TABLES, generate_observations, save_observations
 from geo_map.observations.observation_models import SurfaceModel
 from geo_map.observations.observation_tools import TruthSampler
 
@@ -65,6 +65,33 @@ class ExtendedObservationTests(unittest.TestCase):
             self.assertAlmostEqual(math.hypot(row['end_x_m']-row['start_x_m'],row['end_y_m']-row['start_y_m']),20.)
             samples=[s for s in tables['trench_samples'] if s['trench_id']==row['trench_id']]
             self.assertTrue(all(s['to_m']<=row['surveyed_length_m'] for s in samples))
+
+    def test_adaptive_trenches_use_preliminary_contacts_and_keep_background(self):
+        self.config["surface_geochemistry"]["enabled"] = False
+        self.config["trenches"].update(layout="adaptive", trench_count=3, length_m=6)
+        preliminary = {name: [] for name in PRELIMINARY_TABLES}
+        for index, (x, y, rock) in enumerate(((16, 2, "a"), (16, 8, "b"))):
+            preliminary["outcrop_observations"].append({"observation_id": f"O-{index}",
+                                                       "x_m": x, "y_m": y, "observed_rock_id": rock})
+        result = generate_observations(self.truth, self.config, seed=1, preliminary_tables=preliminary)
+        plan = result["plan"]["methods"]["trenches"]["placements"]
+        self.assertEqual(list(plan.values()).count("background"), 1)
+        self.assertEqual(len(result["tables"]["trenches"]), 3)
+        trench = next(row for row in result["tables"]["trenches"] if plan[row["trench_id"]] == "contact")
+        self.assertAlmostEqual(trench["start_x_m"], 16.)
+        self.assertAlmostEqual(trench["end_x_m"], 16.)
+        self.assertAlmostEqual((trench["start_y_m"] + trench["end_y_m"]) / 2, 5.)
+        self.assertAlmostEqual(sum(row["surveyed_length_m"] for row in result["tables"]["trenches"]), 18.)
+
+    def test_adaptive_plan_with_no_surface_evidence_keeps_grid_coverage(self):
+        self.config["surface_geochemistry"]["enabled"] = False
+        self.config["trenches"].update(layout="grid", trench_count=3, length_m=6)
+        regular = self.generate()["tables"]["trenches"]
+        self.config["trenches"]["layout"] = "adaptive"
+        adaptive = self.generate()
+        self.assertEqual(adaptive["tables"]["trenches"], regular)
+        self.assertCountEqual(adaptive["plan"]["methods"]["trenches"]["placements"].values(),
+                              ["coverage", "coverage", "background"])
 
     def test_automatic_trench_depth_respects_local_rock_thickness(self):
         self.truth['cells'][0].update(surface_elevation_m=-29.5,mineralization=[],intervals=[{

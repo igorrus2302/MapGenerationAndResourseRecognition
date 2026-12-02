@@ -12,6 +12,7 @@ from ..geology.generator import _fault_signed_distance_m
 from .geophysical_observations import GEOPHYSICAL_PREFIXES, GEOPHYSICAL_TABLE_FIELDS, GEOPHYSICAL_TABLES, point_geojson
 from ..geology.geophysics import CHANNELS
 from .observation_tools import TruthSampler, _number, _rng, measure_grade, surface_grid_shape, bounded_position
+from .trench_plan import plan_trenches
 
 
 EXTRA_TABLE_FIELDS = {
@@ -142,6 +143,8 @@ def validate_extensions(config: dict[str, Any], dimensions: dict[str, Any], plan
             raise ValueError("Недопустимый интервал или высота траншейной пробы")
         _number(trench.get("position_sigma_m", 0), "trenches.position_sigma_m")
         paths = _trench_paths(dimensions, trench)
+        # Adaptive routes may all use the longest feasible length of the regular plan.
+        adaptive_length = max(map(_path_length, paths)) if trench.get("layout") == "adaptive" else None
         identifiers = set()
         for path in paths:
             if not isinstance(path["trench_id"], str) or not path["trench_id"].strip() or path["trench_id"] in identifiers:
@@ -153,7 +156,7 @@ def validate_extensions(config: dict[str, Any], dimensions: dict[str, Any], plan
             length = _path_length(path)
             if length <= 0:
                 raise ValueError("Длина траншеи должна быть положительной")
-            count = math.ceil(length / trench["sample_length_m"])
+            count = math.ceil((adaptive_length or length) / trench["sample_length_m"])
             total_analyses += count * len(config["analytes"])
             planned_samples += count
 
@@ -263,8 +266,8 @@ def _trench_paths(dimensions: dict[str, Any], config: dict[str, Any]) -> list[di
         if not config.get("paths"):
             raise ValueError("Для ручного плана траншей нужны paths")
         return config["paths"]
-    if layout != "grid":
-        raise ValueError("trenches.layout: допустимы grid, manual")
+    if layout not in {"grid", "adaptive"}:
+        raise ValueError("trenches.layout: допустимы grid, adaptive, manual")
     count = _count(config["trench_count"], "trenches.trench_count")
     length = _number(config["length_m"], "trenches.length_m", positive=True)
     angle = _number(config.get("azimuth_deg", 90), "trenches.azimuth_deg")
@@ -508,12 +511,12 @@ def survey_preliminary(truth: dict[str, Any], config: dict[str, Any], seed: int,
 
 
 def _trench_observations(truth: dict[str, Any], config: dict[str, Any], seed: int,
-                         sources: dict[str, Any], append: Callable) -> int:
+                         sources: dict[str, Any], append: Callable, paths: list[dict[str, Any]]) -> int:
     settings, sampler = config["trenches"], TruthSampler(truth)
     rocks = {rock["id"]: rock for rock in truth["rocks"]}
     sigma = 0 if config.get("ideal") else settings.get("position_sigma_m", 0)
     missing = 0
-    for path in _trench_paths(truth["dimensions"], settings):
+    for path in paths:
         identifier, length = path["trench_id"], _path_length(path)
         # A shallow trench must also fit the rock thickness below the local
         # surface, not merely the nominal depth of the global rectangle.
@@ -551,7 +554,7 @@ def _trench_observations(truth: dict[str, Any], config: dict[str, Any], seed: in
         step = settings["sample_length_m"]
         for index in range(math.ceil(length / step)):
             start = round(index * step, 6)
-            if start >= length:
+            if start >= length or (index and math.isclose(start, length, rel_tol=0., abs_tol=1e-9)):
                 break
             end = min(length, round((index + 1) * step, 6))
             sample_id = f"{identifier}-S{index + 1:04d}"
@@ -718,7 +721,11 @@ def extend_campaign(truth: dict[str, Any], config: dict[str, Any], seed: int, ho
     if _enabled(config, "surface_geochemistry"):
         unavailable_soil = _surface_observations(truth, config, seed, sources, append)
     if _enabled(config, "trenches"):
-        missing_trench_samples = _trench_observations(truth, config, seed, sources, append)
+        trench_settings = config["trenches"]
+        trench_paths = _trench_paths(truth["dimensions"], trench_settings)
+        if trench_settings.get("layout") == "adaptive":
+            trench_paths = plan_trenches(truth["dimensions"], trench_settings, tables, trench_paths)
+        missing_trench_samples = _trench_observations(truth, config, seed, sources, append, trench_paths)
     if _enabled(config, "quality_control"):
         _quality_controls(config, seed, sources, tables, append)
     summary = {"surface_sample_count": sum(item["source"] == "surface" for item in sources.values()),
@@ -749,5 +756,8 @@ def extend_campaign(truth: dict[str, Any], config: dict[str, Any], seed: int, ho
     methods["structures"]["method"] = config.get("structures", {}).get("method", "core_logging")
     if _enabled(config, "trenches"):
         methods["trenches"].update({key: config["trenches"][key] for key in ("sample_length_m", "sampling_height_m")})
+        methods["trenches"]["layout"] = trench_settings.get("layout", "grid")
+        if trench_settings.get("layout") == "adaptive":
+            methods["trenches"]["placements"] = {path["trench_id"]: path["placement"] for path in trench_paths}
     methods["surface_geochemistry"]["analytes"] = [{key: item[key] for key in ("analyte", "unit", "detection_limit")} for item in config.get("surface_geochemistry", {}).get("analytes", [])]
     return {"summary": summary, "methods": methods, "geojson": _geojson(tables, truth["dimensions"])}
