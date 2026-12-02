@@ -13,6 +13,7 @@ from tempfile import NamedTemporaryFile
 from typing import Any
 
 from ..geology.boreholes import point as borehole_point
+from ..observations.surface_grid import analysis_tables
 from .evidence_assessment import EvidenceAssessment, assay_summary, load_settings, duplicate_quality
 from .reconstruction import reconstruct_map
 from .prospectivity import find_prospects, MIN_FAMILIES
@@ -58,6 +59,8 @@ def _soil_anomalies(rows, duplicate_qc, counts):
     """Fit a background per analyte and unit using the survey itself."""
     groups = defaultdict(list)
     primary = Counter(_analyte_key(row) for row in rows if row.get("qc_type", "primary") == "primary")
+    background_counts = Counter(_analyte_key(row) for row in rows if row.get("qc_type", "primary") == "primary"
+                                and row.get("sampling_method") != "infill_soil_sample")
     for row in _measurements(rows, duplicate_qc, counts):
         groups[_analyte_key(row)].append(row)
 
@@ -67,12 +70,13 @@ def _soil_anomalies(rows, duplicate_qc, counts):
         n = len(samples)
         stats = {"analyte": analyte, "unit": unit, "primary_count": primary[analyte, unit], "quantified_count": n}
         backgrounds.append(stats)
-        if n < MIN_SOIL_RESULTS or n * 2 <= primary[analyte, unit]:
+        background_samples = [row for row in samples if row.get("sampling_method") != "infill_soil_sample"]
+        if len(background_samples) < MIN_SOIL_RESULTS or len(background_samples) * 2 <= background_counts[analyte, unit]:
             stats["status"] = "insufficient_quantified_results"
             continue
-        background = median(row["result_value"] for row in samples)
-        mad = median(abs(row["result_value"] - background) for row in samples)
-        limit = median(row["detection_limit"] for row in samples)
+        background = median(row["result_value"] for row in background_samples)
+        mad = median(abs(row["result_value"] - background) for row in background_samples)
+        limit = median(row["detection_limit"] for row in background_samples)
         threshold = max(SOIL_BACKGROUND_RATIO * background, background + SOIL_SIGMAS * 1.4826 * mad, 2 * limit)
         stats.update(status="estimated", median=background, mad=mad, threshold=threshold)
         for row in samples:
@@ -324,6 +328,15 @@ def recognize_deposits(observations: dict[str, Any], mineral_catalog: dict[str, 
     """Find measured intervals and surface anomalies from a public campaign bundle."""
     if observations.get("data_kind") != "exploration_observations":
         raise ValueError("Для поиска нужен сводный пакет экспедиции observations.json")
+    grid = observations.get("surface_grid")
+    if grid and grid.get("analysis_tables"):
+        tables = analysis_tables(observations["tables"], grid)
+        plan = dict(observations["plan"])
+        methods = plan["methods"] = dict(plan.get("methods", {}))
+        terrain = tables.get("terrain_observations", ())
+        if terrain:
+            methods["terrain_survey"] = {**methods.get("terrain_survey", {}), "point_count": len(terrain)}
+        observations = {**observations, "tables": tables, "plan": plan}
     settings = load_settings(assessment_settings)
     campaign, tables = observations["campaign"], observations["tables"]
     rocks = {rock["id"]: rock for rock in (rock_catalog or {}).get("rocks", ())}

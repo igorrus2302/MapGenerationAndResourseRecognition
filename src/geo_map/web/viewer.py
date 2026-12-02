@@ -9,6 +9,7 @@ from typing import Any
 from .evaluation_view import render_quality_reports
 from .expedition_view import WORKSPACE_PANELS, WORKSPACE_SCRIPT, WORKSPACE_STYLES, WORKSPACE_TABS
 from ..observations.geophysical_observations import GEOPHYSICAL_TABLES, LEGACY_GEOPHYSICAL_TABLE, split_legacy_geophysical_bundle
+from ..observations.surface_grid import grid_plan, surface_grid_public
 from ..observations.observation_models import EXTRA_TABLE_FIELDS, prepare_preliminary_survey
 from ..observations.observations import TABLE_FIELDS, with_magnetic_log_schema
 from ..paths import PROJECT_ROOT
@@ -939,7 +940,7 @@ def build_viewer(data: dict[str, Any], path: str | Path, *, observations: dict[s
         observations = with_magnetic_log_schema(observations)
     if expedition_collected is None:
         expedition_collected = observations is not None and observations.get("stage") != "preliminary"
-    public_observations = json.dumps(observations, ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("</", "<\\/")
+    public_observations = json.dumps(surface_grid_public(observations), ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("</", "<\\/")
     public_recognition = json.dumps(recognition, ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("</", "<\\/")
     if observation_config is None and observations is None:
         config_path = PROJECT_ROOT / "config/observations.json"
@@ -956,11 +957,15 @@ def build_viewer(data: dict[str, Any], path: str | Path, *, observations: dict[s
             for name in ("terrain_survey", "outcrops"):
                 if observation_config.get(name, {}).get("enabled"):
                     methods[name] = observation_config[name]
+            if methods.get("outcrops", {}).get("survey_contacts"):
+                methods["surface_contacts"] = {"enabled": True}
             preliminary_plan = {"methods": methods}
         else:
             preliminary_plan = prepare_preliminary_survey(data, observation_config, seed)
+            if dense_plan := grid_plan(data, observation_config, seed):
+                preliminary_plan["surface_grid"] = dense_plan
         preliminary_plan["table_fields"] = {
-            name: EXTRA_TABLE_FIELDS[name] for name in (*GEOPHYSICAL_TABLES.values(), "terrain_observations", "outcrop_observations")
+            name: EXTRA_TABLE_FIELDS[name] for name in (*GEOPHYSICAL_TABLES.values(), "terrain_observations", "outcrop_observations", "surface_contacts")
         }
     manual_bundle = _manual_observation_bundle(data, observation_config) if observations is None and observation_config is not None else None
     embedded_plan = json.dumps(preliminary_plan, ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("</", "<\\/")

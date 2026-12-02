@@ -22,7 +22,7 @@ MAX_ROWS = 100_000
 DOCX_MARKER = 'GEO-FIELD-REPORT 1'
 PDF_MARKER = 'GEO-LAB-CERTIFICATE 1'
 FIELD_TABLES = ('borehole_collars', 'borehole_lithology', 'structural_observations',
-                'fault_intersections', 'trenches', 'trench_intervals', 'terrain_observations', 'outcrop_observations')
+                'fault_intersections', 'trenches', 'trench_intervals', 'terrain_observations', 'outcrop_observations', 'surface_contacts')
 LAB_TABLES = ('borehole_assays', 'trench_samples', 'surface_geochemistry', 'quality_control')
 W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 NS = {'w': W}
@@ -299,7 +299,7 @@ def export_observation_documents(bundle, directory):
                                             for n in ('trenches','trench_intervals')})
         write('lab_certificates',tid,{n:[r for r in tables.get(n,[]) if r.get('trench_id')==tid]
                                      for n in ('trench_samples','quality_control')})
-    write('field_reports','surface',{n:tables.get(n,[]) for n in ('terrain_observations','outcrop_observations')})
+    write('field_reports','surface',{n:tables.get(n,[]) for n in ('terrain_observations','outcrop_observations','surface_contacts') if n in tables})
     write('lab_certificates','surface',{'surface_geochemistry':tables.get('surface_geochemistry',[]),
                                         'quality_control':[r for r in tables.get('quality_control',[]) if r.get('sample_source')=='surface']})
     write('lab_certificates','laboratory_controls',{'quality_control':[

@@ -17,6 +17,7 @@ from urllib.parse import urlsplit, parse_qs
 
 from .viewer import build_viewer, _manual_observation_bundle
 from ..observations.observations import PRELIMINARY_TABLES, TABLE_FIELDS, save_preliminary_observations, save_observations
+from ..observations.surface_grid import surface_grid_public
 from ..data_exchange.server_import import import_observation_file
 from ..data_exchange.observation_documents import MAX_DOCUMENT_BYTES
 from ..recognition.recognition import save_recognition
@@ -24,11 +25,14 @@ from ..recognition.recognition import save_recognition
 
 def expedition_input(data: dict, config: dict, preliminary: dict | None, payload: dict | None) -> dict:
     """Keep collected measurements intact and validate any manually added records."""
-    original = preliminary["tables"] if preliminary is not None else {name: [] for name in PRELIMINARY_TABLES}
+    original = {name: preliminary["tables"].get(name, []) if preliminary is not None else []
+                for name in PRELIMINARY_TABLES}
     if payload is None:
         if preliminary is None:
             raise ValueError("Сначала соберите предварительные наблюдения")
         return {name: original[name] for name in PRELIMINARY_TABLES}
+    if isinstance(payload, dict) and "surface_contacts" not in payload and not original.get("surface_contacts"):
+        payload = {**payload, "surface_contacts": []}
     if not isinstance(payload, dict) or set(payload) != set(PRELIMINARY_TABLES):
         raise ValueError("Некорректный набор предварительных таблиц")
     if preliminary is None and not any(payload.values()):
@@ -37,6 +41,10 @@ def expedition_input(data: dict, config: dict, preliminary: dict | None, payload
     dims = data["dimensions"]
     numeric = set("x_m y_m surface_elevation_m magnetic_anomaly_nt magnetic_sigma_nt gamma_count_rate_cps gamma_sigma_cps position_uncertainty_m elevation_uncertainty_m slope_deg local_relief_m".split())
     signed = {"x_m", "y_m", "surface_elevation_m", "magnetic_anomaly_nt", "local_relief_m"}
+    contact_coordinates = set("start_x_m start_y_m end_x_m end_y_m start_elevation_m end_elevation_m".split())
+    angles = {"strike_deg", "dip_deg", "dip_direction_deg"}
+    numeric.update(contact_coordinates | angles | {"trace_azimuth_deg"})
+    signed.update(contact_coordinates)
     for name, rows in payload.items():
         if not isinstance(rows, list) or len(rows) > 100000:
             raise ValueError(f"Некорректный размер таблицы {name}")
@@ -56,7 +64,7 @@ def expedition_input(data: dict, config: dict, preliminary: dict | None, payload
             if row["campaign_id"] != config["campaign_id"]:
                 raise ValueError("Наблюдение относится к другой экспедиции")
             for key, value in row.items():
-                if value is None and key in {"slope_deg", "local_relief_m"}:
+                if value is None and key in ({"slope_deg", "local_relief_m"} | angles):
                     continue
                 if key in numeric:
                     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value == -999 or (key not in signed and value < 0):
@@ -69,6 +77,21 @@ def expedition_input(data: dict, config: dict, preliminary: dict | None, payload
                 raise ValueError("Точка за пределами участка")
             if name == "outcrop_observations" and rocks.get(row["observed_rock_id"]) != row["observed_rock_name"]:
                 raise ValueError("Неизвестная порода в наблюдении обнажения")
+            if name == "surface_contacts":
+                endpoints = [(row[f"{end}_x_m"], row[f"{end}_y_m"]) for end in ("start", "end")]
+                valid_endpoints = all(-tolerance <= x <= dims["width_m"] + tolerance and
+                                      -tolerance <= y <= dims["height_m"] + tolerance for x, y in endpoints)
+                midpoint = [(a + b) / 2 for a, b in zip(*endpoints)]
+                orientation = (row["strike_deg"], row["dip_deg"], row["dip_direction_deg"])
+                valid_orientation = (all(a is None for a in orientation) or
+                                     all(a is not None for a in orientation) and
+                                     orientation[0] < 360 and orientation[1] <= 90 and orientation[2] < 360)
+                if (not valid_endpoints or endpoints[0] == endpoints[1] or
+                        math.dist((row["x_m"], row["y_m"]), midpoint) > 1e-6 or
+                        row["trace_azimuth_deg"] >= 180 or not valid_orientation or
+                        row["rock_a_id"] == row["rock_b_id"] or
+                        not all(row[key] in rocks for key in ("rock_a_id", "rock_b_id"))):
+                    raise ValueError("Некорректная геометрия или породы поверхностного контакта")
             if name == "terrain_observations" and (row["terrain_type"] not in {"hill", "depression", "slope", "flat", "undetermined"} or
                     (row["slope_deg"] is not None and row["slope_deg"] > 90)):
                 raise ValueError("Некорректные характеристики рельефа")
@@ -171,7 +194,24 @@ def serve_workspace(data: dict[str, Any], observation_config: dict[str, Any],
                 return body
 
             def do_GET(self) -> None:
-                if urlsplit(self.path).path != "/":
+                path = urlsplit(self.path).path
+                if path == "/observations/observations.json" and output_directory is not None:
+                    with lock:
+                        archive = Path(output_directory) / "observations/observations.json"
+                        if not archive.is_file():
+                            self.send_error(404)
+                            return
+                        stream = archive.open("rb")
+                        size = archive.stat().st_size
+                    with stream:
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(size))
+                        self.send_header("Content-Disposition", 'attachment; filename="observations.json"')
+                        self.end_headers()
+                        shutil.copyfileobj(stream, self.wfile)
+                    return
+                if path != "/":
                     self.send_error(404)
                     return
                 with lock:
@@ -202,9 +242,11 @@ def serve_workspace(data: dict[str, Any], observation_config: dict[str, Any],
                             if not allowed or not set(allowed)<=eligible or table not in allowed:
                                 raise ValueError('Файл не соответствует текущему разделу наблюдений')
                             body=self.read_body(MAX_DOCUMENT_BYTES)
-                            merged,result=import_observation_file(active_bundle,one('filename'),body,selected_table=table,
+                            merged,result=import_observation_file(surface_grid_public(active_bundle),one('filename'),body,selected_table=table,
                                 allowed_tables=allowed,rock_reference=rocks,source_kind=one('source_kind'))
                             if result['added']:
+                                if active_bundle.get('surface_grid'):
+                                    merged['surface_grid'] = active_bundle['surface_grid']
                                 if not expedition_collected:
                                     merged['stage']='preliminary'
                                 else:
@@ -222,7 +264,7 @@ def serve_workspace(data: dict[str, Any], observation_config: dict[str, Any],
                                         persist_view(next_view)
                                     except OSError as error:
                                         print(f'Не удалось обновить автономный HTML: {error}',flush=True)
-                            self.send_json(200,{'ok':True,'result':result,'bundle':active_bundle})
+                            self.send_json(200,{'ok':True,'result':result,'bundle':surface_grid_public(active_bundle)})
                             return
                         if path == endpoint and preliminary is None and not expedition_collected:
                             result = collect_preliminary()
@@ -238,7 +280,9 @@ def serve_workspace(data: dict[str, Any], observation_config: dict[str, Any],
                                     raise ValueError('Наблюдения на странице устарели; обновите страницу')
                             else:
                                 tables=expedition_input(data,observation_config,preliminary,payload)
-                            final_bundle = collect_expedition(tables)
+                            surface_grid = preliminary.get('surface_grid') if preliminary else None
+                            final_bundle = (collect_expedition(tables, preliminary_grid=surface_grid)
+                                            if surface_grid else collect_expedition(tables))
                             if active_bundle.get('import_log'):
                                 final_bundle['import_log']=active_bundle['import_log']
                                 persist_bundle_metadata(final_bundle)

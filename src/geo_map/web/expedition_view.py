@@ -140,7 +140,7 @@ WORKSPACE_PANELS = r'''
       <div class="panel-card">
         <div class="data-heading">
           <div><h3 id="preliminaryDataTitle"></h3><span id="preliminaryCount" class="muted" aria-live="polite"></span></div>
-          <div class="data-downloads"><button id="downloadPreliminaryGeoJson">Скачать GeoJSON</button><button id="downloadPreliminaryCsv">CSV всей таблицы</button></div>
+          <div class="data-downloads"><button id="downloadPreliminaryGeoJson">Скачать GeoJSON</button><button id="downloadPreliminaryCsv">CSV всей таблицы</button><button id="downloadFullSurfaceGrid" class="hidden">Полная сетка · JSON</button></div>
         </div>
         __PRELIMINARY_IMPORT__
         <div class="table-scroll"><table class="observation-table"><thead id="preliminaryTableHead"></thead><tbody id="preliminaryTableBody"></tbody></table></div>
@@ -278,7 +278,7 @@ WORKSPACE_SCRIPT = r'''
       __IMPORT_ENGINE__
       __IMPORT_UI__
       __PRELIMINARY_SCRIPT__
-      const preliminaryTables = ['magnetic_observations','gamma_observations','terrain_observations','outcrop_observations'];
+      const preliminaryTables = ['magnetic_observations','gamma_observations','terrain_observations','outcrop_observations','surface_contacts'];
       function updateRecognitionStart(stale=false) {
         const start = element('startRecognition');
         const available = Boolean(RECOGNITION_ENDPOINT) && location.protocol !== 'file:';
@@ -350,10 +350,11 @@ WORKSPACE_SCRIPT = r'''
       const drillingKinds = {
         random: {label: observations.plan.coverage_layout === 'stratified' ? 'Фоновая разведка' : 'Случайное размещение', color: '#355d48'},
         magnetic: {label: 'Магнитная аномалия', color: '#b45d15'},
-        gamma: {label: 'Повышенный гамма-фон', color: '#783fb3'}
+        gamma: {label: 'Повышенный гамма-фон', color: '#783fb3'},
+        soil: {label: 'Почвенная аномалия', color: '#176570'}
       };
       if (hybridDrilling) {
-        const counts = {random: holes.length - drillingTargets.size, magnetic: 0, gamma: 0};
+        const counts = {random: holes.length - drillingTargets.size, magnetic: 0, gamma: 0, soil: 0};
         for (const target of drillingTargets.values()) counts[target.method]++;
         const key = element('surveyPlacementKey');
         key.classList.remove('hidden');
@@ -424,7 +425,11 @@ WORKSPACE_SCRIPT = r'''
       function downloadGeoJson(name) {
         if (name && observations.geojson?.[name]) download(JSON.stringify(observations.geojson[name], null, 2), `${name}.geojson`, 'application/geo+json');
       }
-      element('downloadObservations').addEventListener('click', () => download(JSON.stringify(observations, null, 2), 'observations.json', 'application/json'));
+      const observationDownload = element('downloadObservations');
+      if (observations.surface_grid && !Object.values(observations.surface_grid.channels).some(channel=>channel.values)) {
+        observationDownload.textContent = 'Скачать сводку обоих этапов · JSON';
+      }
+      observationDownload.addEventListener('click', () => download(JSON.stringify(observations, null, 2), 'observations.json', 'application/json'));
       element('downloadObservationCsv').addEventListener('click', () => {
         const fields = observations.table_fields[activeTable];
         const source = sourceByKind.get(element('observationSourceFilter').value);
@@ -458,8 +463,14 @@ WORKSPACE_SCRIPT = r'''
         if (!source) return;
         const sourceTables = Object.fromEntries(source.table_names.map(name => [name, sourceRows(name)]));
         const rockIds = new Set(sourceTables.borehole_lithology.map(row => row.observed_rock_id));
+        const plan = {...observations.plan};
+        if (plan.core_resampling) {
+          const ids = new Set(source.hole_ids);
+          const intervals = Object.entries(plan.core_resampling.intervals_by_hole).filter(([id]) => ids.has(id));
+          plan.core_resampling = {...plan.core_resampling, intervals_by_hole: Object.fromEntries(intervals)};
+        }
         const bundle = {schema_version: observations.schema_version, data_kind: 'borehole_observation_source',
-          source, campaign: observations.campaign, plan: observations.plan, summary: source.summary, notes: observations.notes,
+          source, campaign: observations.campaign, plan, summary: source.summary, notes: observations.notes,
           rock_catalog: observations.rock_catalog.filter(rock => rockIds.has(rock.id)),
           table_fields: Object.fromEntries(source.table_names.map(name => [name, observations.table_fields[name]])), tables: sourceTables};
         download(JSON.stringify(bundle, null, 2), `${source.kind}.json`, 'application/json');
@@ -574,7 +585,10 @@ WORKSPACE_SCRIPT = r'''
         const maximum = Math.max(1e-9,...assays.map(row => row.result_value), observations.plan.analytes.find(item => item.analyte === analyte)?.detection_limit ?? 0);
         const target = drillingTargets.get(hole.hole_id);
         element('holeProfileTitle').textContent = target ? `${selectedHole} · ${drillingKinds[target.method].label} · ${target.observation_id}` : selectedHole;
-        element('holeProfileCaption').textContent = `Устье X ${number(hole.x_m)} · Y ${number(hole.y_m)} м · ствол ${number(hole.total_depth_m)} м · угол ${number(hole.dip_deg)}° · азимут ${number(hole.azimuth_deg)}°`;
+        const detailed = observations.plan.core_resampling?.intervals_by_hole?.[selectedHole] ?? [];
+        const detailCaption = detailed.length ? ` · Детализировано интервалов: ${detailed.length}, шаг до ${number(observations.plan.core_resampling.sample_length_m)} м` : '';
+        const contactCaption = target?.contact_observation_id ? ` · Направление по контакту ${target.contact_observation_id}` : '';
+        element('holeProfileCaption').textContent = `Устье X ${number(hole.x_m)} · Y ${number(hole.y_m)} м · ствол ${number(hole.total_depth_m)} м · угол ${number(hole.dip_deg)}° · азимут ${number(hole.azimuth_deg)}°${contactCaption}${detailCaption}`;
         let markup = '<text x="12" y="18" font-size="11" fill="#555e50">Вдоль ствола</text><text x="162" y="18" font-size="12" fill="#555e50">Описание керна</text><text x="380" y="18" font-size="12" fill="#555e50">Содержание по пробам</text>';
         for (let index = 0; index <= 5; index++) {
           const y = 36 + index * 46;
@@ -589,11 +603,12 @@ WORKSPACE_SCRIPT = r'''
         for (const assay of assays) {
           const below = assay.result_qualifier === 'lt';
           const y = 36 + assay.from_m * scale, h = Math.max(.6, (assay.to_m - assay.from_m) * scale - .4);
-          markup += `<rect x="${axisLeft}" y="${y}" width="${Math.max(1, assay.result_value / maximum * axisWidth)}" height="${h}" fill="${below ? '#b7c9d5' : '#168c86'}"><title>${number(assay.from_m)}–${number(assay.to_m)} м: ${below ? '&lt; ' : ''}${number(assay.result_value)} ${escape(assay.unit)}</title></rect>`;
+          const refined = assay.analysis_method === 'detailed_core_assay';
+          markup += `<rect x="${axisLeft}" y="${y}" width="${Math.max(1, assay.result_value / maximum * axisWidth)}" height="${h}" fill="${below ? '#b7c9d5' : refined ? '#534585' : '#168c86'}"><title>${number(assay.from_m)}–${number(assay.to_m)} м: ${below ? '&lt; ' : ''}${number(assay.result_value)} ${escape(assay.unit)}${refined ? ' · повторное опробование' : ''}</title></rect>`;
         }
         markup += `<text x="${axisLeft}" y="286" font-size="10" fill="#62675e">0</text><text x="${axisLeft + axisWidth}" y="286" text-anchor="end" font-size="10" fill="#62675e">${number(maximum)} ${escape(observations.plan.analytes.find(item => item.analyte === analyte)?.unit ?? '')}</text>`;
         element('holeProfile').innerHTML = markup;
-        element('profileKey').innerHTML = '<span><i style="background:#168c86"></i>Измеренный результат</span><span><i style="background:#b7c9d5"></i>Верхняя граница: ниже предела обнаружения</span><span>Пустой участок — проба пропущена</span>';
+        element('profileKey').innerHTML = '<span><i style="background:#168c86"></i>Измеренный результат</span>' + (detailed.length ? '<span><i style="background:#534585"></i>Повторное опробование</span>' : '') + '<span><i style="background:#b7c9d5"></i>Верхняя граница: ниже предела обнаружения</span><span>Пустой участок — проба пропущена</span>';
         drawTrajectory(hole);
       }
       element('profileAnalyte').addEventListener('change', drawProfile);

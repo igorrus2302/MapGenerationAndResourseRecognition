@@ -120,10 +120,11 @@ def main() -> None:
         print("Для запуска разведочной экспедиции нажмите кнопку на вкладке 03.", flush=True)
         return preliminary
 
-    def collect(preliminary_tables=None) -> dict:
+    def collect(preliminary_tables=None, *, preliminary_grid=None) -> dict:
         return run_expedition(data, args.output, observation_config, observation_seed,
                               mineral_catalog, rock_catalog, preliminary_collected=not args.batch,
-                              preliminary_tables=preliminary_tables, recognize_immediately=args.batch)
+                              preliminary_tables=preliminary_tables, preliminary_grid=preliminary_grid,
+                              recognize_immediately=args.batch)
 
     def recognize_observations(observations: dict) -> dict:
         return recognize_deposits(observations, mineral_catalog, rock_catalog=rock_catalog)
@@ -170,10 +171,12 @@ def prepare_run_output(data: dict, output: Path, *, input_paths: tuple[Path | No
 
 def run_expedition(data: dict, output: Path, observation_config: dict, observation_seed: int,
                    mineral_catalog: dict, rock_catalog: dict, *, preliminary_collected: bool,
-                   preliminary_tables: dict | None = None, recognize_immediately: bool = False) -> dict:
+                   preliminary_tables: dict | None = None, preliminary_grid: dict | None = None,
+                   recognize_immediately: bool = False) -> dict:
     """Collect and persist observations; only explicit batch mode also recognizes them."""
     observations = generate_observations(data, observation_config, seed=observation_seed,
-                                         mineral_catalog=mineral_catalog, preliminary_tables=preliminary_tables)
+                                         mineral_catalog=mineral_catalog, preliminary_tables=preliminary_tables,
+                                         preliminary_grid=preliminary_grid)
     map_path = save_map(data, output / "map.json")
     observation_path = save_observations(observations, output / "observations")
     export_observation_documents(observations, output / "observations" / "documents")
@@ -201,11 +204,17 @@ def run_expedition(data: dict, output: Path, observation_config: dict, observati
     print(f"Устьев перенесено из-за рельефа: {observations['summary'].get('terrain_adjusted_hole_count',0)}")
     print(f"Отобрано проб: {observations['summary']['sample_count']}")
     print(f"Почвенных проб: {observations['summary']['surface_sample_count']}")
+    print(f"Дополнительных почвенных проб: {observations['summary']['surface_infill_sample_count']}")
     print(f"Наблюдений обнажений: {observations['summary']['outcrop_count']}")
-    print(f"Точек съёмки рельефа: {observations['summary']['terrain_observation_count']}")
-    print(f"Точек геофизической съёмки: {observations['summary']['geophysical_observation_count']}")
-    print(f"Магнитных наблюдений: {observations['summary']['magnetic_observation_count']}")
-    print(f"Гамма-наблюдений: {observations['summary']['gamma_observation_count']}")
+    print(f"Отрезков поверхностных контактов: {observations['summary']['surface_contact_count']}")
+    if "core_resampled_interval_count" in observations["summary"]:
+        print(f"Исходных интервалов керна с повторным опробованием: {observations['summary']['core_resampled_interval_count']}")
+    grid = observations.get("surface_grid")
+    if grid:
+        print(f"Полная сетка поверхностной съёмки: {grid['point_count']} точек на канал, шаг {grid['spacing_m']:g} м")
+    print(f"{'Сводок рельефа' if grid else 'Точек съёмки рельефа'}: {observations['summary']['terrain_observation_count']}")
+    print(f"{'Магнитных сводок' if grid else 'Магнитных наблюдений'}: {observations['summary']['magnetic_observation_count']}")
+    print(f"{'Гамма-сводок' if grid else 'Гамма-наблюдений'}: {observations['summary']['gamma_observation_count']}")
     print(f"Измерений гамма-каротажа: {observations['summary']['gamma_log_count']}")
     print(f"Измерений магнитного каротажа: {observations['summary']['magnetic_log_count']}")
     print(f"Траншей: {observations['summary']['trench_count']}")

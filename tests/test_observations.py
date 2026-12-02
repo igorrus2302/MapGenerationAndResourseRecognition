@@ -89,6 +89,29 @@ class ObservationTests(unittest.TestCase):
         self.assertIsNone(first_assay["result_qualifier"])
         self.assertEqual(bundle["tables"]["borehole_assays"][4]["to_m"], 22)
 
+    def test_core_resampling_replaces_only_measured_transitions(self):
+        for cell in self.truth["cells"]:
+            cell["intervals"][0]["to_depth_m"] = 30
+            cell["intervals"].pop()
+        ore = self.truth["cells"][0]["mineralization"][0]
+        self.truth["cells"][0]["mineralization"] = [{**ore, "from_depth_m": 7., "to_depth_m": 13.}]
+        catalog = {"minerals": [{"mineral": "Cu", "grade": {"unit": "% Cu", "display_threshold": .5}}]}
+        baseline = generate_observations(self.truth, self.config, seed=1, mineral_catalog=catalog)
+        self.config["drilling"]["core_resampling"] = {"enabled": True, "sample_length_m": 1., "max_intervals_per_hole": 12}
+        result = generate_observations(self.truth, self.config, seed=1, mineral_catalog=catalog)
+
+        def positive_span(bundle):
+            rows = [r for r in bundle["tables"]["borehole_assays"] if r["hole_id"] == "BH-001" and r["result_value"] >= .5]
+            return rows[0]["from_m"], rows[-1]["to_m"]
+
+        self.assertEqual(positive_span(baseline), (5., 15.))
+        self.assertEqual(positive_span(result), (7., 13.))
+        self.assertEqual(result["summary"]["core_resampled_interval_count"], 4)
+        self.assertNotIn("BH-002", result["plan"]["core_resampling"]["intervals_by_hole"])
+        rows = [r for r in result["tables"]["borehole_assays"] if r["hole_id"] == "BH-001"]
+        self.assertEqual(len([r for r in rows if r["analysis_method"] == "detailed_core_assay"]), 20)
+        self.assertTrue(all(left["to_m"] == right["from_m"] for left, right in zip(rows, rows[1:])))
+
     def test_detection_limit_censors_results_and_does_not_claim_qc_pass(self) -> None:
         self.config["ideal"] = False
         self.config["noise"] = {}

@@ -58,7 +58,8 @@ IMPORT_UI = r'''
       async function importOnServer(file, table, allowed, kind, prefix){
         const params=new URLSearchParams({filename:file.name,table,scope:prefix,source_kind:kind});
         if(prefix==='preliminary'&&file.name.toLowerCase().endsWith('.docx')){
-          allowed=['magnetic_observations','gamma_observations','terrain_observations','outcrop_observations'];
+          allowed=['magnetic_observations','gamma_observations','terrain_observations','outcrop_observations','surface_contacts']
+            .filter(name=>observations.table_fields[name]);
         }
         for(const name of allowed)params.append('allowed',name);
         const response=await fetch(OBSERVATION_IMPORT_ENDPOINT+'?'+params.toString(),

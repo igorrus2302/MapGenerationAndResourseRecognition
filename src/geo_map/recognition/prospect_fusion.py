@@ -126,6 +126,7 @@ def _surface(observations, model, rules, grid, settings, qc, profiles):
     outcrops=[r for r in tables.get('outcrop_observations',[]) if r.get('observed_rock_id')]
     rock_radius=radius(len(tables.get('terrain_observations',[])) or len(outcrops))
     rock_index=index_points(outcrops,rock_radius)
+    contact_index=index_points(tables.get('surface_contacts',()),rock_radius)
     rocks={}
     for i in range(plane):
         found=nearest_point(rock_index,grid.center(i)[:2],rock_radius)
@@ -144,6 +145,7 @@ def _surface(observations, model, rules, grid, settings, qc, profiles):
                            'interpretation':'surface_screening_index_not_probability'})
             continue
         rock_ids=set(rule['geological_model'].get('host_rock_ids',[]))|{rule['geological_model'].get('body_rock_id')}
+        contact_rocks=set(rule['geological_model'].get('contact_rock_ids',[]))
         # The observation-derived lithology is context, not a new measurement.
         # Distinguish observed and interpolated cells and never project a depth.
         compatible_codes={i+1 for i,r in enumerate(model['rock_catalog']) if r['id'] in rock_ids}
@@ -171,6 +173,18 @@ def _surface(observations, model, rules, grid, settings, qc, profiles):
                          if outcrop['rock_id'] in rock_ids else 0.) if outcrop else None
             lith=columns.get(i)
             geo_record=outcrop
+            if contact_index and contact_rocks:
+                def compatible_contact(row):
+                    a,b=row['rock_a_id'],row['rock_b_id']
+                    return (a in rock_ids and b in contact_rocks) or (b in rock_ids and a in contact_rocks)
+                nearby=nearest_point(contact_index,grid.center(i)[:2],rock_radius,compatible_contact)
+                if nearby:
+                    distance,contact=nearby
+                    support=.8*(1-.5*distance/rock_radius)
+                    if rock_support is None or support>rock_support:
+                        rock_support=support
+                        geo_record={'family':'geology','method':'surface_contact','observation_id':contact['observation_id'],
+                                    'x_m':contact['x_m'],'y_m':contact['y_m'],'distance_to_cell_center_m':round(distance,4)}
             if lith is not None and (rock_support is None or lith[0]>rock_support):
                 rock_support=lith[0]
                 geo_record={'family':'geology','method':'reconstructed_lithology','observation_id':f'column-{i}',

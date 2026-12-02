@@ -21,7 +21,7 @@ def _select_centers(anomalies, radius, target_count):
     by_channel = {
         channel: sorted((row for row in anomalies if row["method"] == channel),
                         key=lambda row: (-_strength(row), row["observation_id"]))
-        for channel in CHANNELS
+        for channel in (*CHANNELS, "soil")
     }
     # Start with the strongest channel, then give each channel a turn.
     channels = sorted((rows for rows in by_channel.values() if rows), key=lambda rows: -_strength(rows[0]))
@@ -41,17 +41,19 @@ def _select_centers(anomalies, radius, target_count):
     return centers
 
 
-def target_boreholes(holes, bounds, dimensions, channels, random_fraction):
+def target_boreholes(holes, bounds, dimensions, channels, random_fraction, soil_anomalies=(), surface_contacts=()):
     """Keep the first random holes and replace feasible later placements using measured anomalies."""
     if len(holes) < 2:
         return
     random_count = min(len(holes) - 1, max(1, math.floor(len(holes) * random_fraction + 0.5)))
     anomalies, _ = detect_geophysical_anomalies(channels, spread_multiplier=2, uncertainty_multiplier=2)
+    anomalies.extend(soil_anomalies)
     anomalies = [row for row in anomalies
                  if 0 <= row["x_m"] < dimensions["width_m"] and 0 <= row["y_m"] < dimensions["height_m"]]
     if not anomalies:
         return
-    radius = 1.5 * survey_radius(dimensions, max(map(len, channels.values())))
+    radius = 1.5 * survey_radius(dimensions, max(len(soil_anomalies), 1, *(len(rows) for rows in channels.values())))
+    contacts = index_points(surface_contacts, radius)
     centers = _select_centers(anomalies, radius, len(holes) - random_count)
     # Visit all centers first, then progressively fill their neighborhoods with nearby sites.
     offsets = sorted(((x, y) for x in range(-3, 4) for y in range(-3, 4) if x*x + y*y <= 9),
@@ -77,6 +79,24 @@ def target_boreholes(holes, bounds, dimensions, channels, random_fraction):
         x, y, center = site
         hole = holes[index]
         hole.update(x_m=x, y_m=y, target={"observation_id": center["observation_id"], "method": center["method"]})
+        if hole["dip_deg"] != -90:
+            nearby = nearest_point(contacts, (x, y), radius)
+            if nearby:
+                _, contact = nearby
+                strike = contact.get("strike_deg")
+                normal = ((contact["trace_azimuth_deg"] if strike is None else strike) + 90) % 360
+                azimuths = (normal, (normal + 180) % 360)
+                for azimuth in sorted(azimuths, key=lambda a: -((contact["x_m"] - x) * math.sin(math.radians(a))
+                                                                 + (contact["y_m"] - y) * math.cos(math.radians(a)))):
+                    candidate = {**hole, "azimuth_deg": azimuth}
+                    try:
+                        (xmin, xmax), (ymin, ymax) = collar_bounds(dimensions, candidate["depth_m"], candidate)
+                    except ValueError:
+                        continue
+                    if xmin <= x <= xmax and ymin <= y <= ymax:
+                        hole["azimuth_deg"] = azimuth
+                        hole["target"]["contact_observation_id"] = contact["observation_id"]
+                        break
         add_indexed_point(occupied, {**hole, "observation_id": hole["hole_id"]}, separation)
 
 

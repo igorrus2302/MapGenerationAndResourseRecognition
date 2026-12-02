@@ -93,7 +93,7 @@ def run_case(truth, catalog, settings, observation_seed):
     for layout, count in VARIANTS:
         options["trenches"].update(layout=layout, trench_count=count)
         obs = generate_observations(truth, options, seed=observation_seed, mineral_catalog=catalog,
-                                    preliminary_tables=prelim["tables"])
+                                    preliminary_tables=prelim["tables"], preliminary_grid=prelim.get("surface_grid"))
         score = score_trenches(sampler, obs["tables"], options["trenches"], catalog)
         score["placements"] = obs["plan"]["methods"]["trenches"].get("placements", {})
         scores[f"{layout}_{count}"] = score

@@ -8,9 +8,10 @@ from copy import deepcopy
 from pathlib import Path
 
 from test_observations import campaign_config, small_map
-from geo_map.observations.observations import PRELIMINARY_TABLES, generate_observations, save_observations
+from geo_map.observations.observations import PRELIMINARY_TABLES, generate_observations, generate_preliminary_observations, save_observations
 from geo_map.observations.observation_models import SurfaceModel
 from geo_map.observations.observation_tools import TruthSampler
+from geo_map.observations.soil_plan import infill_soil_points
 
 
 def extended_map() -> dict:
@@ -92,6 +93,36 @@ class ExtendedObservationTests(unittest.TestCase):
         self.assertEqual(adaptive["tables"]["trenches"], regular)
         self.assertCountEqual(adaptive["plan"]["methods"]["trenches"]["placements"].values(),
                               ["coverage", "coverage", "background"])
+
+    def test_soil_infill_requires_two_neighboring_anomalies(self):
+        dimensions = {"width_m": 120., "height_m": 120.}
+        points = [{"sample_id": f"SG-{i}", "x_m": 15. + i % 4 * 30, "y_m": 15. + i // 4 * 30}
+                  for i in range(16)]
+        rows = [{**point, "analyte": "Mn", "unit": "% Mn", "result_value": .05,
+                 "detection_limit": .001, "result_qualifier": None} for point in points]
+        rows[0]["result_value"] = .5
+        self.assertEqual(infill_soil_points(points, rows, dimensions, 3), [])
+        rows[1]["result_value"] = .4
+        infill = infill_soil_points(points, rows, dimensions, 3)
+        self.assertEqual(len(infill), 3)
+        self.assertEqual((infill[0]["x_m"], infill[0]["y_m"]), (30., 15.))
+
+    def test_preliminary_contact_is_a_line_between_exposed_rocks(self):
+        truth = small_map()
+        truth["dimensions"].update(height_cells=2, height_m=20.)
+        first, second = truth["cells"]
+        second["intervals"] = [{**second["intervals"][1], "from_depth_m": 0.}]
+        truth["cells"] += [{**deepcopy(cell), "y_index": 1} for cell in (first, second)]
+        config = campaign_config()
+        config["outcrops"] = {"enabled": True, "point_count": 4, "survey_contacts": True}
+        result = generate_preliminary_observations(truth, config, seed=1)
+        line, = result["tables"]["surface_contacts"]
+        self.assertEqual((line["rock_a_id"], line["rock_b_id"]), ("a", "b"))
+        self.assertIsNone(line["dip_deg"])
+        feature, = result["geojson"]["surface_contacts"]["features"]
+        self.assertEqual(feature["geometry"], {"type": "LineString", "coordinates": [[10., 5.], [10., 15.]]})
+        truth["cells"][1]["intervals"][0]["rock_id"] = "soil"
+        self.assertEqual(generate_preliminary_observations(truth, config, seed=1)["tables"]["surface_contacts"], [])
 
     def test_automatic_trench_depth_respects_local_rock_thickness(self):
         self.truth['cells'][0].update(surface_elevation_m=-29.5,mineralization=[],intervals=[{

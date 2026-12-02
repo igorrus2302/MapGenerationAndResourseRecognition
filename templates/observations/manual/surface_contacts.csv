@@ -1,0 +1,1 @@
+campaign_id,observation_id,x_m,y_m,start_x_m,start_y_m,end_x_m,end_y_m,start_elevation_m,end_elevation_m,rock_a_id,rock_b_id,trace_azimuth_deg,strike_deg,dip_deg,dip_direction_deg,position_uncertainty_m,observation_method,survey_date

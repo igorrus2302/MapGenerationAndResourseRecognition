@@ -60,6 +60,11 @@ PRELIMINARY_METHODS_HTML = r'''
         <div class="muted" id="outcropCaption"></div>
         <svg id="outcropMap" class="method-map" viewBox="0 0 650 300" role="group" aria-label="Точки наблюдения обнажений"></svg>
       </div>
+      <div id="surfaceContactOverview" class="panel-card method-overview hidden">
+        <h3>Поверхностные контакты пород</h3>
+        <div class="muted" id="surfaceContactCaption"></div>
+        <svg id="surfaceContactMap" class="method-map" viewBox="0 0 650 300" role="group" aria-label="Линии контактов пород"></svg>
+      </div>
       <div id="terrainSurveyOverview" class="panel-card method-overview hidden">
         <h3>Карта рельефа и типы поверхности</h3>
         <div class="muted" id="terrainSurveyCaption"></div>
@@ -79,7 +84,7 @@ METHODS_SCRIPT = r'''
         sample_date: 'Дата отбора', sample_material: 'Материал', sampling_depth_from_m: 'Глубина отбора от, м', sampling_depth_to_m: 'Глубина отбора до, м', sampling_method: 'Способ отбора', parent_sample_id: 'Исходная проба',
         control_id: 'Контроль', sample_source: 'Источник пробы', reference_value: 'Контрольное значение', reference_uncertainty: 'Неопределённость стандарта', absolute_difference: 'Абсолютное отклонение', relative_difference_percent: 'Относительное отклонение, %', acceptance_limit: 'Допуск', acceptance_unit: 'Единица допуска', surface_elevation_m: 'Отметка поверхности, м'
       });
-      Object.assign(categoryNames, {fault: 'Зона разлома', oriented_core: 'Ориентированный керн', duplicate: 'Дубликат', blank: 'Холостая', standard: 'Стандарт', pass: 'В пределах допуска', warning: 'Предупреждение', fail: 'Вне допуска', soil: 'Почва', rock: 'Порода', regolith: 'Рыхлый смешанный материал', channel: 'Канавное', grid_soil_sample: 'Почвенное по сетке', soil_sample: 'Почвенное', borehole: 'Скважина', surface: 'Поверхность', trench: 'Траншея', laboratory: 'Лаборатория'});
+      Object.assign(categoryNames, {fault: 'Зона разлома', oriented_core: 'Ориентированный керн', duplicate: 'Дубликат', blank: 'Холостая', standard: 'Стандарт', pass: 'В пределах допуска', warning: 'Предупреждение', fail: 'Вне допуска', soil: 'Почва', rock: 'Порода', regolith: 'Рыхлый смешанный материал', channel: 'Канавное', grid_soil_sample: 'Почвенное по сетке', soil_sample: 'Почвенное', infill_soil_sample: 'Уплотнение почвенной сети', detailed_core_assay: 'Повторный анализ керна', detailed_core_measurement: 'Измерение короткого интервала керна', borehole: 'Скважина', surface: 'Поверхность', trench: 'Траншея', laboratory: 'Лаборатория'});
       const sections = {
         boreholes: {label: 'Скважины', panel: 'boreholeOverview', tables: ['borehole_collars', 'borehole_lithology', 'borehole_assays', 'downhole_properties']},
         surface: {label: 'Геохимия', panel: 'surfaceOverview', tables: ['surface_geochemistry'], geojson: 'surface_geochemistry'},
@@ -144,10 +149,11 @@ METHODS_SCRIPT = r'''
           const strength = maximum === minimum ? .5 : (row.result_value - minimum) / (maximum - minimum);
           const color = below ? '#b7c9d5' : `hsl(${190 - 170 * strength}, 65%, 48%)`;
           const current = row.sample_id === selected;
-          markup += `<circle class="hole-dot" role="button" tabindex="0" aria-label="${escape(row.sample_id)}" aria-pressed="${current}" data-sample="${escape(row.sample_id)}" cx="${point.x}" cy="${point.y}" r="${current ? 7 : 5}" fill="${color}" stroke="${current ? '#a35a35' : 'white'}" stroke-width="${current ? 3 : 1}"><title>${escape(row.sample_id)}: ${below ? '&lt; ' : ''}${number(row.result_value)} ${escape(row.unit)}</title></circle>`;
+          const infill = row.sampling_method === 'infill_soil_sample';
+          markup += `<circle class="hole-dot" role="button" tabindex="0" aria-label="${escape(row.sample_id)}" aria-pressed="${current}" data-sample="${escape(row.sample_id)}" cx="${point.x}" cy="${point.y}" r="${current ? 7 : 5}" fill="${color}" stroke="${current ? '#a35a35' : infill ? '#273f44' : 'white'}" stroke-width="${current ? 3 : infill ? 2 : 1}"><title>${escape(row.sample_id)}: ${below ? '&lt; ' : ''}${number(row.result_value)} ${escape(row.unit)}</title></circle>`;
         }
         element('surfaceMap').innerHTML = markup;
-        element('surfaceCaption').textContent = `${summary.surface_sample_count || 0} почвенных проб · нажмите на точку для просмотра её анализов`;
+        element('surfaceCaption').textContent = `${summary.surface_sample_count || 0} почвенных проб` + (summary.surface_infill_sample_count ? ` · с тёмным контуром — ${summary.surface_infill_sample_count} дополнительных` : '');
         element('surfaceMapLegend').textContent = !rows.length ? 'Поверхностная геохимия выключена или данные отсутствуют.' : values.length ? `Цвет отражает измеренное содержание: ${number(minimum)}–${number(maximum)} ${rows[0].unit}. Серые точки — ниже предела обнаружения.` : 'Все результаты ниже предела обнаружения. Показаны серым цветом.';
         const sample = surfaceSamples.get(selected);
         const measurement = rows.find(row => row.sample_id === selected);
@@ -172,7 +178,7 @@ METHODS_SCRIPT = r'''
       element('trenchSelect').innerHTML = trenches.map(row => `<option value="${escape(row.trench_id)}">${escape(row.trench_id)}</option>`).join('');
       element('trenchSelect').disabled = !trenches.length;
       element('trenchProfileAnalyte').innerHTML = analyteOptions;
-      const trenchPlacementLabels = {soil: 'почвенная аномалия', contact: 'предполагаемый контакт пород', outcrop: 'обнажение',
+      const trenchPlacementLabels = {soil: 'почвенная аномалия', contact: 'предполагаемый контакт пород', mapped_contact: 'нанесённый на карту контакт пород', outcrop: 'обнажение',
         follow_up: 'проверка продолжения зоны', background: 'фоновый участок', coverage: 'равномерное покрытие'};
       function drawTrenches() {
         const frame = mapFrame();

@@ -58,9 +58,14 @@ def make_borehole_source(bundle: dict[str, Any], kind: str) -> dict[str, Any]:
     tables = {name: [row for row in bundle["tables"].get(name, []) if row["hole_id"] in ids]
               for name in source["table_names"]}
     rock_ids = {row["observed_rock_id"] for row in tables["borehole_lithology"]}
+    plan = dict(bundle["plan"])
+    if "core_resampling" in plan:
+        resampling = plan["core_resampling"]
+        plan["core_resampling"] = {**resampling, "intervals_by_hole": {
+            key: value for key, value in resampling["intervals_by_hole"].items() if key in ids}}
     return deepcopy({
         "schema_version": bundle["schema_version"], "data_kind": "borehole_observation_source",
-        "source": source, "campaign": bundle["campaign"], "plan": bundle["plan"],
+        "source": source, "campaign": bundle["campaign"], "plan": plan,
         "summary": source["summary"], "notes": bundle["notes"],
         "rock_catalog": [rock for rock in bundle["rock_catalog"] if rock["id"] in rock_ids],
         "table_fields": {name: bundle["table_fields"][name] for name in source["table_names"]},

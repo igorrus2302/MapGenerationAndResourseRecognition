@@ -9,15 +9,19 @@ from typing import Any, Callable
 
 from ..geology.boreholes import direction as borehole_direction
 from ..geology.generator import _fault_signed_distance_m
-from .geophysical_observations import GEOPHYSICAL_PREFIXES, GEOPHYSICAL_TABLE_FIELDS, GEOPHYSICAL_TABLES, point_geojson
+from .geophysical_observations import GEOPHYSICAL_PREFIXES, GEOPHYSICAL_TABLE_FIELDS, GEOPHYSICAL_TABLES, line_geojson, point_geojson
 from ..geology.geophysics import CHANNELS
 from .observation_tools import TruthSampler, _number, _rng, measure_grade, surface_grid_shape, bounded_position
 from .trench_plan import plan_trenches
+from .soil_plan import infill_soil_points
+from .surface_grid import TERRAIN, analysis_tables, collect_grid, grid_spacing
+from .surface_contacts import TABLE_NAME as CONTACT_TABLE, FIELDS as CONTACT_FIELDS, survey_patches, survey_surface_contacts
 
 
 EXTRA_TABLE_FIELDS = {
     "surface_geochemistry": "campaign_id sample_id x_m y_m sample_date sample_material sampling_depth_from_m sampling_depth_to_m sampling_method analyte result_value result_qualifier unit detection_limit analysis_method laboratory certificate_id position_uncertainty_m qc_type parent_sample_id qc_flag notes".split(),
     "outcrop_observations": "campaign_id observation_id x_m y_m surface_elevation_m observed_rock_id observed_rock_name observation_method position_uncertainty_m survey_date".split(),
+    CONTACT_TABLE: CONTACT_FIELDS,
     "terrain_observations": "campaign_id observation_id x_m y_m surface_elevation_m elevation_uncertainty_m slope_deg local_relief_m terrain_type observation_method survey_date".split(),
     **GEOPHYSICAL_TABLE_FIELDS,
     "trenches": "campaign_id trench_id start_x_m start_y_m end_x_m end_y_m depth_m width_m surveyed_length_m position_uncertainty_m trench_status survey_date".split(),
@@ -51,6 +55,7 @@ def _coordinate(value: Any, name: str, limit: float, *, endpoint: bool = False) 
 
 def validate_extensions(config: dict[str, Any], dimensions: dict[str, Any], planned_samples: int = 0,
                         planned_analyses: int = 0) -> None:
+    grid_spacing(config)
     for name in ("structures", "surface_geochemistry", "trenches", "quality_control", "outcrops", "terrain_survey", "geophysical_survey"):
         settings = config.get(name, {})
         if not isinstance(settings, dict) or not isinstance(settings.get("enabled", False), bool):
@@ -72,6 +77,8 @@ def validate_extensions(config: dict[str, Any], dimensions: dict[str, Any], plan
         if _count(settings["point_count"], "outcrops.point_count") > MAX_ANALYSES:
             raise ValueError("outcrops.point_count превышает миллион точек")
         _number(settings.get("position_sigma_m", 0), "outcrops.position_sigma_m")
+        if not isinstance(settings.get("survey_contacts", False), bool):
+            raise ValueError("outcrops.survey_contacts: требуется логическое значение")
     if _enabled(config, "terrain_survey"):
         settings = config["terrain_survey"]
         _count(settings.get("point_count"), "terrain_survey.point_count")
@@ -105,6 +112,10 @@ def validate_extensions(config: dict[str, Any], dimensions: dict[str, Any], plan
             point_count = len(points)
         else:
             point_count = _count(surface["point_count"], "surface_geochemistry.point_count")
+        infill_limit = _count(surface.get("infill_point_count", 0), "surface_geochemistry.infill_point_count", allow_zero=True)
+        if infill_limit and surface.get("layout", "grid") != "grid":
+            raise ValueError("Уплотнение почвенной съёмки поддерживается для плана grid")
+        point_count += infill_limit
         top = _number(surface["sampling_depth_from_m"], "sampling_depth_from_m")
         bottom = _number(surface["sampling_depth_to_m"], "sampling_depth_to_m", positive=True)
         if not top < bottom <= dimensions["depth_m"]:
@@ -315,14 +326,15 @@ def _laboratory_result(value: float, analyte: dict[str, Any], config: dict[str, 
                          bias_fraction=qc.get("batch_bias_fraction", 0), contamination_limits=qc.get("contamination_detection_limits", 0))
 
 
-def _surface_observations(truth: dict[str, Any], config: dict[str, Any], seed: int,
-                          sources: dict[str, Any], append: Callable) -> int:
+def survey_soil(truth: dict[str, Any], config: dict[str, Any], seed: int,
+                sources: dict[str, Any], tables: dict[str, Any], append: Callable) -> tuple[int, int]:
+    if not _enabled(config, "surface_geochemistry"):
+        return 0, 0
     settings = config["surface_geochemistry"]
     sampler, model = TruthSampler(truth), SurfaceModel(truth, settings["analytes"])
     top, bottom = settings["sampling_depth_from_m"], settings["sampling_depth_to_m"]
     sigma = 0 if config.get("ideal") else settings.get("position_sigma_m", 0)
-    unavailable = 0
-    for point in _surface_points(truth["dimensions"], settings, seed):
+    def measure(point, method):
         sample_id, x, y = point["sample_id"], point["x_m"], point["y_m"]
         if sample_id in sources:
             raise ValueError(f"Повторяется идентификатор пробы {sample_id}")
@@ -331,9 +343,8 @@ def _surface_observations(truth: dict[str, Any], config: dict[str, Any], seed: i
         intervals = [item for item in column["intervals"]
                      if item["from_depth_m"] < bottom - elevation and item["to_depth_m"] > top - elevation]
         if not intervals or intervals[-1]["to_depth_m"] < bottom - elevation or any(item["rock_id"] != "soil" for item in intervals):
-            if truth.get("terrain"):
-                unavailable += 1
-                continue
+            if truth.get("terrain") or method == "infill_soil_sample":
+                return False
             raise ValueError(f"{sample_id}: интервал почвенной пробы должен находиться в soil")
         rng = _rng(seed, "surface-position", sample_id)
         observed_x, observed_y = bounded_position(x + rng.gauss(0, sigma), y + rng.gauss(0, sigma), truth["dimensions"])
@@ -342,11 +353,24 @@ def _surface_observations(truth: dict[str, Any], config: dict[str, Any], seed: i
         for analyte in settings["analytes"]:
             append("surface_geochemistry", sample_id=sample_id, x_m=observed_x, y_m=observed_y, sample_date=config["date"],
                    sample_material="soil", sampling_depth_from_m=top, sampling_depth_to_m=bottom,
-                   sampling_method="grid_soil_sample" if settings.get("layout", "grid") == "grid" else "soil_sample",
+                   sampling_method=method,
                    analyte=analyte["analyte"], **_laboratory_result(grades[analyte["analyte"]], analyte, config, seed, sample_id),
                    analysis_method="synthetic_assay", laboratory="SYNTHETIC-LAB", certificate_id=f"{config['campaign_id']}-CERT",
                    position_uncertainty_m=sigma, qc_type="primary", qc_flag="not_checked")
-    return unavailable
+        return True
+
+    points = _surface_points(truth["dimensions"], settings, seed)
+    method = "grid_soil_sample" if settings.get("layout", "grid") == "grid" else "soil_sample"
+    unavailable = sum(not measure(point, method) for point in points)
+    limit = settings.get("infill_point_count", 0)
+    infill_measured = 0
+    if limit:
+        for point in infill_soil_points(points, tables["surface_geochemistry"], truth["dimensions"], limit):
+            if measure(point, "infill_soil_sample"):
+                infill_measured += 1
+            else:
+                unavailable += 1
+    return unavailable, infill_measured
 
 
 def prepare_preliminary_survey(truth: dict[str, Any], config: dict[str, Any], seed: int) -> dict[str, Any]:
@@ -390,6 +414,8 @@ def prepare_preliminary_survey(truth: dict[str, Any], config: dict[str, Any], se
         sigma = 0 if ideal else settings.get("position_sigma_m", 0)
         points = _survey_positions(dimensions, settings, seed, "OUT", "outcrop-position", sigma)
         methods["outcrops"] = {"points": points, "position_uncertainty_m": sigma}
+        if settings.get("survey_contacts"):
+            methods[CONTACT_TABLE] = {"patches": survey_patches(dimensions, points)}
     return {"campaign_id": config["campaign_id"], "date": config["date"], "methods": methods}
 
 
@@ -500,14 +526,68 @@ def _geophysical_observations(plan: dict[str, Any], sampler: TruthSampler, appen
 
 
 def survey_preliminary(truth: dict[str, Any], config: dict[str, Any], seed: int,
-                       sampler: TruthSampler, append: Callable) -> None:
+                       sampler: TruthSampler, append: Callable) -> dict | None:
     """Collect surface survey records before planning the field expedition."""
     plan = prepare_preliminary_survey(truth, config, seed)
-    _geophysical_observations(plan, sampler, append)
-    if "terrain_survey" in plan["methods"]:
-        _terrain_observations(plan, sampler, append)
+    grid, aggregates = collect_grid(truth, config, seed)
+    if grid:
+        grid["analysis_tables"] = _report_surface_grid(grid, aggregates, plan, config, sampler, append)
+    else:
+        _geophysical_observations(plan, sampler, append)
+        if "terrain_survey" in plan["methods"]:
+            _terrain_observations(plan, sampler, append)
     if "outcrops" in plan["methods"]:
         _outcrop_observations(truth, plan, sampler, append)
+    if CONTACT_TABLE in plan["methods"]:
+        cover = truth.get("terrain", {}).get("surface_cover_rock_id", "soil")
+        survey_surface_contacts(sampler, plan["methods"][CONTACT_TABLE]["patches"], cover, plan["date"], append)
+    return grid
+
+
+def _report_surface_grid(grid, aggregates, plan, config, sampler, append):
+    analysis = {}
+    grid["preview_ids"] = {}
+    terrain_settings = {**TERRAIN_SURVEY_DEFAULTS, **config.get("terrain_survey", {})}
+    terrain = aggregates.get(TERRAIN, (None, {}))[1]
+    geophysical = {table: (method, *CHANNELS[method]) for method, table in GEOPHYSICAL_TABLES.items()}
+    for table, (shapes, by_shape) in aggregates.items():
+        for preview, (columns, rows) in zip((True, False), shapes):
+            shape = columns, rows
+            measured = by_shape[shape]
+            prefix = "TER" if table == TERRAIN else GEOPHYSICAL_PREFIXES[geophysical[table][0]]
+            output = []
+            if preview:
+                grid["preview_ids"][table] = []
+            dx, dy = grid["width_m"] / columns, grid["height_m"] / rows
+            if table == TERRAIN:
+                heights = {(i % columns, i // columns): value for i, (_, _, value, _) in enumerate(measured)}
+            for i, (x, y, value, uncertainty) in enumerate(measured):
+                suffix = f"{i + 1:04d}" if preview else f"A{i + 1:04d}"
+                row = dict(observation_id=f"{prefix}-{suffix}", x_m=x, y_m=y,
+                           observation_method="surface_grid_average", survey_date=plan["date"])
+                if table == TERRAIN:
+                    slope, relief = _terrain_morphology(heights, i % columns, i // columns, dx, dy)
+                    kind = "undetermined" if slope is None else "flat"
+                    if slope is not None and slope >= terrain_settings["slope_threshold_deg"]:
+                        kind = "slope"
+                    elif relief is not None and abs(relief) >= terrain_settings["local_relief_threshold_m"]:
+                        kind = "hill" if relief > 0 else "depression"
+                    row.update(surface_elevation_m=round(value, 3), elevation_uncertainty_m=round(uncertainty, 6),
+                               slope_deg=slope, local_relief_m=relief, terrain_type=kind)
+                else:
+                    _, field, sigma_field = geophysical[table]
+                    heights_for_shape = terrain.get(shape)
+                    elevation = heights_for_shape[i][2] if heights_for_shape else sampler.column(x, y).get("surface_elevation_m", 0.)
+                    row.update(station_id=f"GEO-{suffix}", surface_elevation_m=round(elevation, 3), position_uncertainty_m=0.,
+                               **{field: round(value, 4), sigma_field: round(uncertainty, 6)})
+                if preview:
+                    append(table, **row)
+                    grid["preview_ids"][table].append(row["observation_id"])
+                else:
+                    output.append({"campaign_id": plan["campaign_id"], **row})
+            if not preview:
+                analysis[table] = output
+    return analysis
 
 
 def _trench_observations(truth: dict[str, Any], config: dict[str, Any], seed: int,
@@ -703,34 +783,33 @@ def _geojson(tables: dict[str, Any], dimensions: dict[str, Any]) -> dict[str, An
         surface["features"].append({"type": "Feature", "id": f"{row['sample_id']}-{row['analyte']}",
                                    "geometry": {"type": "Point", "coordinates": [row["x_m"], row["y_m"]]},
                                    "properties": {key: value for key, value in row.items() if key not in {"x_m", "y_m"}}})
-    trenches = {**common, "name": "trench_paths", "features": []}
-    for row in tables["trenches"]:
-        trenches["features"].append({"type": "Feature", "id": row["trench_id"], "geometry": {"type": "LineString", "coordinates": [
-            [row["start_x_m"], row["start_y_m"]], [row["end_x_m"], row["end_y_m"]]]}, "properties": dict(row)})
-    layers = {"surface_geochemistry": surface, "trench_paths": trenches}
+    layers = {"surface_geochemistry": surface,
+              "trench_paths": line_geojson("trench_paths", tables["trenches"], dimensions, "trench_id"),
+              CONTACT_TABLE: line_geojson(CONTACT_TABLE, tables[CONTACT_TABLE], dimensions)}
     for name in ("outcrop_observations", "terrain_observations", *GEOPHYSICAL_TABLES.values()):
         layers[name] = point_geojson(name, tables[name], dimensions)
     return layers
 
 
 def extend_campaign(truth: dict[str, Any], config: dict[str, Any], seed: int, holes: list[dict[str, Any]],
-                    sources: dict[str, Any], tables: dict[str, Any], append: Callable) -> dict[str, Any]:
-    missing_trench_samples = unavailable_soil = 0
+                    sources: dict[str, Any], tables: dict[str, Any], append: Callable, *,
+                    unavailable_soil=0, infill_soil_measured=0, surface_grid=None) -> dict[str, Any]:
+    missing_trench_samples = 0
     if _enabled(config, "structures"):
         _fault_observations(truth, config, seed, holes, append)
-    if _enabled(config, "surface_geochemistry"):
-        unavailable_soil = _surface_observations(truth, config, seed, sources, append)
     if _enabled(config, "trenches"):
         trench_settings = config["trenches"]
         trench_paths = _trench_paths(truth["dimensions"], trench_settings)
         if trench_settings.get("layout") == "adaptive":
-            trench_paths = plan_trenches(truth["dimensions"], trench_settings, tables, trench_paths)
+            trench_paths = plan_trenches(truth["dimensions"], trench_settings, analysis_tables(tables, surface_grid), trench_paths)
         missing_trench_samples = _trench_observations(truth, config, seed, sources, append, trench_paths)
     if _enabled(config, "quality_control"):
         _quality_controls(config, seed, sources, tables, append)
     summary = {"surface_sample_count": sum(item["source"] == "surface" for item in sources.values()),
                "surface_unavailable_count": unavailable_soil,
+               "surface_infill_sample_count": infill_soil_measured,
                "outcrop_count": len(tables["outcrop_observations"]),
+               "surface_contact_count": len(tables[CONTACT_TABLE]),
                "terrain_observation_count": len(tables["terrain_observations"]),
                "geophysical_observation_count": len({row["station_id"] for table in GEOPHYSICAL_TABLES.values() for row in tables[table]}),
                **{f"{method}_observation_count": len(tables[table]) for method, table in GEOPHYSICAL_TABLES.items()},
@@ -744,6 +823,7 @@ def extend_campaign(truth: dict[str, Any], config: dict[str, Any], seed: int, ho
                ("structures", "surface_geochemistry", "trenches", "quality_control", "outcrops", "terrain_survey", "geophysical_survey")}
     if _enabled(config, "outcrops"):
         methods["outcrops"]["point_count"] = config["outcrops"]["point_count"]
+    methods[CONTACT_TABLE] = {"enabled": _enabled(config, "outcrops") and config["outcrops"].get("survey_contacts", False)}
     if _enabled(config, "terrain_survey"):
         settings = config["terrain_survey"]
         methods["terrain_survey"].update({key: settings.get(key, value) for key, value in TERRAIN_SURVEY_DEFAULTS.items()},

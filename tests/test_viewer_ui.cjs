@@ -104,6 +104,7 @@ const context = vm.createContext({
   ResizeObserver: class { observe() {} },
   Blob,
   atob,
+  btoa,
   URL: {createObjectURL(blob) { blobs.push(blob); return `blob:${blobs.length}`; }, revokeObjectURL() {}},
   setTimeout() {},
 });
@@ -219,7 +220,7 @@ if (!collectEndpoint && preliminaryCollected && expeditionEndpoint && !expeditio
   assert.ok(observations);
   assert.equal(vm.runInContext('RECOGNITION_DATA', context), null);
   assert.equal(observations.summary.hole_count, 0);
-  assert.ok(Object.entries(observations.tables).filter(([name])=>!['magnetic_observations','gamma_observations','terrain_observations','outcrop_observations'].includes(name)).every(([,rows])=>!rows.length));
+  assert.ok(Object.entries(observations.tables).filter(([name])=>!['magnetic_observations','gamma_observations','terrain_observations','outcrop_observations','surface_contacts'].includes(name)).every(([,rows])=>!rows.length));
   get('tab-expedition').click();
   assert.equal(get('expeditionEmpty').classList.contains('hidden'), false);
   assert.equal(get('expeditionContent').classList.contains('hidden'), true);
@@ -282,6 +283,18 @@ for (const prefix of ['preliminary','field']) {
 
 if (!observations) {
   if (hasSurvey) assert.match(get('preliminaryTableBody').innerHTML, /(?:MAG|GAM|TER|OUT)-0001/);
+  const expectedContacts = process.argv.find(arg=>arg.startsWith('--contacts-expected='));
+  if (expectedContacts) {
+    const expected = JSON.parse(fs.readFileSync(expectedContacts.slice('--contacts-expected='.length),'utf8'));
+    assert.ok(expected.length);
+    assert.deepEqual(JSON.parse(JSON.stringify(manualData.tables.surface_contacts)),expected);
+  }
+  if (preliminaryPlan?.surface_grid) {
+    const grid = manualData.surface_grid;
+    assert.equal(grid.point_count, grid.columns * grid.rows);
+    assert.equal(get('downloadFullSurfaceGrid').classList.contains('hidden'), false);
+    for (const channel of Object.values(grid.channels)) assert.equal(Buffer.from(channel.values,'base64').length, 4*grid.point_count);
+  }
   assert.equal(get('expeditionEmpty').classList.contains('hidden'), false);
   assert.equal(get('expeditionContent').classList.contains('hidden'), true);
   get('tab-recognized').click();
@@ -318,7 +331,7 @@ if (!observations) {
   assert.equal(placementKey.classList.contains('hidden'), observations.plan.layout !== 'hybrid');
   const lastTarget = drillingTargets[lastHole];
   if (lastTarget) {
-    const methodLabel = {magnetic: 'Магнитная аномалия', gamma: 'Повышенный гамма-фон'}[lastTarget.method];
+    const methodLabel = {magnetic: 'Магнитная аномалия', gamma: 'Повышенный гамма-фон', soil: 'Почвенная аномалия'}[lastTarget.method];
     assert.equal(get('holeProfileTitle').textContent, `${lastHole} · ${methodLabel} · ${lastTarget.observation_id}`);
     assert.ok(placementKey.innerHTML.includes(methodLabel));
     assert.ok(get('surveyMap').innerHTML.includes(lastTarget.observation_id));
@@ -382,7 +395,7 @@ if (!observations) {
   const surveyButtons = get('preliminarySections').children;
   assert.deepEqual(fieldMethods, ['boreholes', 'surface', 'trenches', 'structures', 'quality']);
   assert.deepEqual(surveyButtons.map(button => button.dataset.method),
-    ['magnetic_observations','gamma_observations','terrain_survey','outcrops'].filter(k=>observations.table_fields[k==='terrain_survey'?'terrain_observations':k==='outcrops'?'outcrop_observations':k]));
+    ['magnetic_observations','gamma_observations','terrain_survey','outcrops','surface_contacts'].filter(k=>observations.table_fields[k==='terrain_survey'?'terrain_observations':k==='outcrops'?'outcrop_observations':k]));
   assert.equal(get('preliminaryEmpty').classList.contains('hidden'), surveyButtons.length > 0);
   assert.equal(get('preliminaryContent').classList.contains('hidden'), surveyButtons.length === 0);
   get('expeditionSections').children[1].click();
@@ -704,6 +717,12 @@ if (!observations) {
     checkPreliminarySelection('outcropMap', outcrops);
     get('downloadPreliminaryGeoJson').click();
   }
+  if (observations.tables.surface_contacts?.length) {
+    selectSurvey('surface_contacts');
+    assert.equal(get('surfaceContactOverview').classList.contains('hidden'), false);
+    assert.equal((get('surfaceContactMap').innerHTML.match(/<line class="hole-dot"/g) || []).length, observations.tables.surface_contacts.length);
+    checkPreliminarySelection('surfaceContactMap', observations.tables.surface_contacts);
+  }
   const terrainDownload = blobs.length;
   if (hasTerrainSurvey) {
     selectSurvey('terrain_survey');
@@ -778,6 +797,8 @@ if (!observations) {
         const expected = observations.tables[name].filter(row => ids.has(row.hole_id));
         assert.equal(JSON.stringify(pack.tables[name]), JSON.stringify(expected));
       }
+      const refined = pack.plan.core_resampling?.intervals_by_hole ?? {};
+      assert.ok(Object.keys(refined).every(id=>source.hole_ids.includes(id)));
       assert.equal(values[index + 1].split('\r\n').length, source.summary.hole_count + 2);
       const path = require('node:path');
       const folder = path.dirname(process.argv[2] || 'output/map/map_view.html');

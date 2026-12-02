@@ -9,7 +9,7 @@ const campaign={campaign_id:'TEST',coordinate_system:'local_cartesian',width_m:5
 function fixture(){
   return {campaign:{...campaign},plan:{analytes:[{analyte:'Cu',unit:'% Cu'},{analyte:'Au',unit:'g/t Au'}],methods:{}},
     table_fields:fields,tables:Object.fromEntries(Object.keys(fields).map(k=>[k,[]])),
-    summary:{},rock_catalog:[{id:'granite',name:'Гранит',color:'#aaa'}],geojson:{},borehole_sources:[]};
+    summary:{},rock_catalog:[{id:'granite',name:'Гранит',color:'#aaa'},{id:'basalt',name:'Базальт',color:'#333'}],geojson:{},borehole_sources:[]};
 }
 const row=(table,values)=>({...Object.fromEntries(fields[table].map(k=>[k,null])),campaign_id:'TEST',...values});
 const metadata={analysis_method:'laboratory',laboratory:'LAB',certificate_id:'CERT',qc_type:'primary',qc_flag:'not_checked',result_value:.5,unit:'% Cu',analyte:'Cu',detection_limit:.01};
@@ -20,6 +20,9 @@ const terrain=row('terrain_observations',{observation_id:'T-X',x_m:50,y_m:50,sur
 const magnetic=row('magnetic_observations',{...survey,observation_id:'M-X',station_id:'ST-X',magnetic_anomaly_nt:-3,magnetic_sigma_nt:.5});
 const gamma=row('gamma_observations',{...survey,observation_id:'G-X',station_id:'ST-X',gamma_count_rate_cps:20,gamma_sigma_cps:.5});
 const outcrop=row('outcrop_observations',{...survey,observation_id:'O-X',observed_rock_id:'granite',observed_rock_name:'Гранит'});
+const contact=row('surface_contacts',{observation_id:'SC-X',x_m:40,y_m:40,start_x_m:40,start_y_m:35,end_x_m:40,end_y_m:45,
+  start_elevation_m:-2,end_elevation_m:3,rock_a_id:'granite',rock_b_id:'basalt',trace_azimuth_deg:0,
+  position_uncertainty_m:1,observation_method:'survey',survey_date:'2026-11-25'});
 const lithology=row('borehole_lithology',{hole_id:'BH-X',interval_id:'L-X',from_m:0,to_m:50,observed_rock_id:'granite',observed_rock_name:'Гранит',confidence:'high',observer:'geologist',logged_date:'2026-11-25'});
 const properties=row('downhole_properties',{hole_id:'BH-X',measurement_id:'P-X',from_m:0,to_m:5,density_g_cm3:2.7,porosity_percent:2,measurement_method:'core',qc_flag:'not_checked'});
 const downGamma=row('downhole_gamma',{hole_id:'BH-X',measurement_id:'DG-X',from_m:0,to_m:1,depth_m:.5,gamma_count_rate_cps:10,gamma_sigma_cps:.3,counting_time_s:60,measurement_method:'logger',logged_date:'2026-11-25'});
@@ -35,12 +38,13 @@ const all={
   quality_control:[qc],fault_intersections:[fault],trench_samples:[trenchSample],borehole_assays:[assay,{...assay,analyte:'Au',unit:'g/t Au'}],
   borehole_collars:[borehole],borehole_lithology:[lithology],downhole_properties:[properties],downhole_gamma:[downGamma],downhole_magnetic:[downMagnetic],structural_observations:[structure],
   trenches:[trench],trench_intervals:[trenchLog],surface_geochemistry:[surface],terrain_observations:[terrain],outcrop_observations:[outcrop],magnetic_observations:[magnetic],gamma_observations:[gamma],
+  surface_contacts:[contact],
 };
 const bundle=fixture(), allowed=Object.keys(fields);
 const importRows=(target,tables,options={})=>engine.apply(target,{tables,textValues:false},{allowedTables:allowed,filename:'example.json',...options});
 const parsed=engine.parseText('all.json',JSON.stringify({campaign,tables:all}),null,bundle);
 const result=engine.apply(bundle,parsed,{allowedTables:allowed,filename:'all.json'});
-assert.equal(result.added,18);
+assert.equal(result.added,19);
 assert.equal(bundle.summary.hole_count,1);
 assert.equal(bundle.summary.magnetic_log_count,1);
 assert.equal(bundle.borehole_sources[0].summary.magnetic_log_count,1);
@@ -53,7 +57,7 @@ assert.equal(bundle.import_log.length,1);
 const before=JSON.stringify(bundle);
 const dup=importRows(bundle,all,{filename:'renamed.json'});
 assert.equal(dup.added,0);
-assert.equal(dup.duplicates,18);
+assert.equal(dup.duplicates,19);
 assert.equal(JSON.stringify(bundle),before);
 function reject(tables,match,options={}){
   const original=JSON.stringify(bundle);
@@ -68,6 +72,7 @@ reject({terrain_observations:[{...terrain,observation_id:'T-NEW',campaign_id:'OT
 reject({terrain_observations:[{...terrain,observation_id:'T-NEW',x_m:'40'}]},/конечное число/);
 reject({terrain_observations:[{...terrain,observation_id:'T-NEW',secret:'hidden'}]},/лишние/);
 reject({terrain_observations:[{...terrain,observation_id:'T-NEW',surface_elevation_m:null}]},/обязательное поле/);
+reject({surface_contacts:[{...contact,observation_id:'SC-BAD',dip_deg:30}]},/все три угла/);
 reject({borehole_assays:[{...assay,sample_id:'NEW',hole_id:'UNKNOWN'}]},/Неизвестная скважина/);
 reject({borehole_assays:[{...assay,sample_id:'NEW',to_m:60}]},/интервал/);
 reject({borehole_assays:[{...assay,sample_id:'NEW',unit:'kg'}]},/единица/);
@@ -97,9 +102,13 @@ assert.throws(()=>engine.parseText('bad.csv','"broken','terrain_observations',bu
 const layer=engine.geojsonLayer(bundle,'magnetic_observations');
 assert.equal(engine.apply(bundle,engine.parseText('magnetic.geojson',JSON.stringify(layer),'magnetic_observations',bundle),{allowedTables:['magnetic_observations']}).duplicates,1);
 assert.throws(()=>engine.parseText('wrong.geojson',JSON.stringify(layer),'gamma_observations',bundle),/не соответствует/);
+const contactLayer=engine.geojsonLayer(bundle,'surface_contacts');
+assert.equal(contactLayer.features[0].geometry.type,'LineString');
+const parsedContact=engine.parseText('contacts.geojson',JSON.stringify(contactLayer),'surface_contacts',bundle);
+assert.equal(engine.apply(bundle,parsedContact,{allowedTables:['surface_contacts']}).duplicates,1);
 const magneticCsvFields=fields.downhole_magnetic;
 const magneticCsvRow={...downMagnetic,measurement_id:'DM-CSV',from_m:1,to_m:2,depth_m:1.5,magnetic_susceptibility_si:.002};
 const magneticCsv=magneticCsvFields.join(',')+'\n'+magneticCsvFields.map(k=>quote(magneticCsvRow[k])).join(',')+'\n';
 assert.equal(engine.apply(bundle,engine.parseText('magnetic_log.csv',magneticCsv,'downhole_magnetic',bundle),{allowedTables:['downhole_magnetic']}).added,1);
 assert.equal(bundle.summary.magnetic_log_count,2);
-console.log('Import engine: all 17 schemas, CSV/GeoJSON/JSON, duplicate/conflict, references, atomicity and metadata OK');
+console.log('Import engine: all schemas, CSV/GeoJSON/JSON, duplicate/conflict, references, atomicity and metadata OK');

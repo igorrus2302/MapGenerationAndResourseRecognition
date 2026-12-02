@@ -24,6 +24,7 @@ OBJECT_TABLES = {
     "trench_samples": ("sample_id", ("trench_samples",)),
     "surface_samples": ("sample_id", ("surface_geochemistry",)),
     "outcrop_observations": ("observation_id", ("outcrop_observations",)),
+    "surface_contacts": ("observation_id", ("surface_contacts",)),
     "terrain_observations": ("observation_id", ("terrain_observations",)),
     **{table: ("observation_id", (table,)) for table in GEOPHYSICAL_TABLES.values()},
     "quality_control_samples": ("sample_id", ("quality_control",)),
@@ -62,6 +63,7 @@ def _object_layout(groups: dict, collars: list[dict]):
     paths = {kind: {identifier: f"{folder}/{names[kind][identifier]}.json" for identifier, folder in entries.items()}
              for kind, entries in folders.items()}
     for kind, folder in (("surface_samples", "surface_geochemistry"), ("outcrop_observations", "outcrops"),
+                         ("surface_contacts", "surface_contacts"),
                          ("terrain_observations", "terrain"), *GEOPHYSICAL_DIRECTORIES.items()):
         paths[kind] = {identifier: f"{folder}/{name}.json" for identifier, name in names[kind].items()}
     paths["quality_control_samples"] = {}

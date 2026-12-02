@@ -95,13 +95,21 @@ def plan_trenches(dimensions, settings, tables, regular_paths):
         }
 
     candidates = [(_xy(row), None, "outcrop") for row in outcrops]
+    mapped_contacts = [row for row in tables.get("surface_contacts", ()) if inside(row)]
+    for row in mapped_contacts:
+        strike = row.get("strike_deg")
+        angle = math.radians((row["trace_azimuth_deg"] if strike is None else strike) + 90)
+        candidates.append((_xy(row), (math.sin(angle), math.cos(angle)), "mapped_contact"))
+    mapped_grid = index_points(mapped_contacts, contact_radius)
     for row in outcrops:
         other = nearest_point(outcrop_grid, _xy(row), contact_radius,
                               lambda r: r["observed_rock_id"] != row["observed_rock_id"] and _xy(r) != _xy(row))
         if other:
             distance, neighbor = other
             a, b = _xy(row), _xy(neighbor)
-            candidates.append((_route_midpoint((a, b)), tuple((v - u) / distance for u, v in zip(a, b)), "contact"))
+            midpoint = _route_midpoint((a, b))
+            if not nearest_point(mapped_grid, midpoint, contact_radius):
+                candidates.append((midpoint, tuple((v - u) / distance for u, v in zip(a, b)), "contact"))
     for row in soil:
         x, y = _xy(row)
         cell_x, cell_y = math.floor(x / soil_radius), math.floor(y / soil_radius)
@@ -127,7 +135,7 @@ def plan_trenches(dimensions, settings, tables, regular_paths):
         if route is None:
             continue
         nearby = support(center)
-        score = 1.5 if reason == "contact" else 0.
+        score = {"mapped_contact": 2.2, "contact": 1.5}.get(reason, 0.)
         if nearby["outcrop"]:
             score += 1 - 0.5 * nearby["outcrop"][0] / contact_radius
         if nearby["soil"]:
@@ -178,14 +186,15 @@ def plan_trenches(dimensions, settings, tables, regular_paths):
     for center, normal, reason in distinct_zones:
         if len(chosen) >= limit - bool(background):
             break
-        if normal is None or reason not in {"contact", "soil"}:
+        if normal is None or reason not in {"contact", "mapped_contact", "soil"}:
             continue
         for sign in (-1, 1):
             x = center[0] - sign * normal[1] * separation * 1.25
             y = center[1] + sign * normal[0] * separation * 1.25
             if 0 <= x < width and 0 <= y < height:
                 nearby = support((x, y))
-                if nearby["soil" if reason == "soil" else "outcrop"]:
+                if (nearest_point(mapped_grid, (x, y), contact_radius) if reason == "mapped_contact"
+                        else nearby["soil" if reason == "soil" else "outcrop"]):
                     add(route_at((x, y), normal), "follow_up")
     for _, route, _, _, reason in ranked:
         add(route, reason)

@@ -4,13 +4,14 @@ const ObservationImport = (() => {
     borehole_collars:['hole_id'], borehole_lithology:['interval_id'],
     borehole_assays:['sample_id','analyte'], downhole_properties:['measurement_id'],
     downhole_gamma:['measurement_id'], downhole_magnetic:['measurement_id'], structural_observations:['observation_id'],
-    surface_geochemistry:['sample_id','analyte'], outcrop_observations:['observation_id'],
+    surface_geochemistry:['sample_id','analyte'], outcrop_observations:['observation_id'], surface_contacts:['observation_id'],
     terrain_observations:['observation_id'], magnetic_observations:['observation_id'],
     gamma_observations:['observation_id'], trenches:['trench_id'],
     trench_intervals:['interval_id'], trench_samples:['sample_id','analyte'],
     fault_intersections:['observation_id'], quality_control:['control_id'],
   };
   const pointTables = ['surface_geochemistry','outcrop_observations','terrain_observations','magnetic_observations','gamma_observations'];
+  const lineTables = ['trenches','surface_contacts'];
   const boreholeTables = ['borehole_collars','borehole_lithology','borehole_assays','downhole_properties','structural_observations','fault_intersections','downhole_gamma','downhole_magnetic'];
   const sampleTables = ['borehole_assays','trench_samples','surface_geochemistry'];
   const assayTables = [...sampleTables,'quality_control'];
@@ -24,6 +25,7 @@ const ObservationImport = (() => {
     structural_observations:'observation_id feature_type confidence observation_method',
     surface_geochemistry:'sample_id x_m y_m sample_date sample_material sampling_depth_from_m sampling_depth_to_m sampling_method analyte result_value unit detection_limit analysis_method laboratory certificate_id position_uncertainty_m qc_type qc_flag',
     outcrop_observations:'observation_id x_m y_m surface_elevation_m observed_rock_id observed_rock_name observation_method position_uncertainty_m survey_date',
+    surface_contacts:'observation_id x_m y_m start_x_m start_y_m end_x_m end_y_m start_elevation_m end_elevation_m rock_a_id rock_b_id trace_azimuth_deg position_uncertainty_m observation_method survey_date',
     terrain_observations:'observation_id x_m y_m surface_elevation_m elevation_uncertainty_m terrain_type observation_method survey_date',
     magnetic_observations:'observation_id station_id x_m y_m surface_elevation_m magnetic_anomaly_nt magnetic_sigma_nt position_uncertainty_m observation_method survey_date',
     gamma_observations:'observation_id station_id x_m y_m surface_elevation_m gamma_count_rate_cps gamma_sigma_cps position_uncertainty_m observation_method survey_date',
@@ -44,6 +46,8 @@ const ObservationImport = (() => {
   };
   const numbers = new Set('x_m y_m collar_elevation_m total_depth_m azimuth_deg dip_deg position_uncertainty_m from_m to_m depth_m density_g_cm3 porosity_percent density_error_g_cm3 porosity_error_percent strike_deg dip_direction_deg offset_estimate_m sampling_depth_from_m sampling_depth_to_m result_value detection_limit surface_elevation_m elevation_uncertainty_m slope_deg local_relief_m magnetic_anomaly_nt magnetic_sigma_nt magnetic_susceptibility_si magnetic_sigma_si gamma_count_rate_cps gamma_sigma_cps counting_time_s start_x_m start_y_m end_x_m end_y_m width_m surveyed_length_m reference_value reference_uncertainty absolute_difference relative_difference_percent acceptance_limit'.split(' '));
   const signed = new Set('x_m y_m start_x_m start_y_m end_x_m end_y_m collar_elevation_m surface_elevation_m magnetic_anomaly_nt magnetic_susceptibility_si local_relief_m dip_deg offset_estimate_m absolute_difference relative_difference_percent'.split(' '));
+  for(const field of ['start_elevation_m','end_elevation_m','trace_azimuth_deg'])numbers.add(field);
+  for(const field of ['start_elevation_m','end_elevation_m'])signed.add(field);
   const fail = message => { throw new Error(message); };
   const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
   const recordKey = (table,row) => JSON.stringify(keys[table].map(k=>row[k]));
@@ -104,7 +108,7 @@ const ObservationImport = (() => {
   }
   function geoRows(data,table,bundle) {
     const name=table==='trenches'?'trench_paths':table;
-    assert(pointTables.includes(table)||table==='trenches','GeoJSON не поддерживается для выбранной таблицы');
+    assert(pointTables.includes(table)||lineTables.includes(table),'GeoJSON не поддерживается для выбранной таблицы');
     assert(data.type==='FeatureCollection'&&Array.isArray(data.features),'Ожидается GeoJSON FeatureCollection');
     assert(!data.name||data.name===name,'Слой GeoJSON не соответствует выбранному типу: '+name);
     assert(data.coordinate_system===bundle.campaign.coordinate_system,'Укажите локальную систему координат экспедиции в GeoJSON');
@@ -120,10 +124,13 @@ const ObservationImport = (() => {
         assert(!Object.hasOwn(row,field)||row[field]===value,'GeoJSON: координаты геометрии противоречат полям '+field);
         row[field]=value;
       }
-      if(table==='trenches'){
+      if(lineTables.includes(table)){
         assert(geom.type==='LineString'&&Array.isArray(geom.coordinates)&&geom.coordinates.length===2&&geom.coordinates.every(p=>Array.isArray(p)&&p.length===2),'GeoJSON: требуется отрезок LineString из двух точек');
         assign('start_x_m',geom.coordinates[0][0]);assign('start_y_m',geom.coordinates[0][1]);
         assign('end_x_m',geom.coordinates[1][0]);assign('end_y_m',geom.coordinates[1][1]);
+        if(table==='surface_contacts'){
+          assign('x_m',(row.start_x_m+row.end_x_m)/2);assign('y_m',(row.start_y_m+row.end_y_m)/2);
+        }
       }else{
         assert(geom.type==='Point'&&Array.isArray(geom.coordinates)&&geom.coordinates.length===2,'GeoJSON: требуется Point [X,Y]');
         assign('x_m',geom.coordinates[0]);assign('y_m',geom.coordinates[1]);
@@ -346,6 +353,16 @@ const ObservationImport = (() => {
       const length=Math.hypot(row.end_x_m-row.start_x_m,row.end_y_m-row.start_y_m);
       assert(Math.abs(length-row.surveyed_length_m)<=Math.max(1e-5,2*tolerance),'Длина траншеи не совпадает с указанными координатами');
     }
+    if(table==='surface_contacts'){
+      xy(row.start_x_m,row.start_y_m);xy(row.end_x_m,row.end_y_m);
+      assert(row.start_x_m!==row.end_x_m||row.start_y_m!==row.end_y_m,'Поверхностный контакт должен быть отрезком');
+      assert(Math.hypot(row.x_m-(row.start_x_m+row.end_x_m)/2,row.y_m-(row.start_y_m+row.end_y_m)/2)<=1e-6,'Координаты центра контакта не совпадают с отрезком');
+      assert(row.rock_a_id!==row.rock_b_id&&ctx.rocks.has(row.rock_a_id)&&ctx.rocks.has(row.rock_b_id),'Контакт должен разделять две известные породы');
+      bounded('trace_azimuth_deg',0,180,true);
+      const angles=['strike_deg','dip_deg','dip_direction_deg'];
+      assert(angles.every(f=>row[f]==null)||angles.every(f=>row[f]!=null),'Укажите все три угла контакта или оставьте их пустыми');
+      bounded('strike_deg',0,360,true);bounded('dip_deg',0,90);bounded('dip_direction_deg',0,360,true);
+    }
     if(pointTables.includes(table))xy(row.x_m,row.y_m);
     if(table==='terrain_observations')bounded('slope_deg',0,90);
     if(row.hole_id&&table!=='borehole_collars'){
@@ -432,7 +449,7 @@ const ObservationImport = (() => {
       coordinate_unit:'m',map_extent_m:{x:[0,bundle.campaign.width_m],y:[0,bundle.campaign.height_m]}};
     if(table==='surface_geochemistry')common.vertical_reference='depth_positive_down_from_surface';
     return {...common,features:bundle.tables[table].map(row=>{
-      if(table==='trenches')return {type:'Feature',id:row.trench_id,geometry:{type:'LineString',coordinates:[[row.start_x_m,row.start_y_m],[row.end_x_m,row.end_y_m]]},properties:{...row}};
+      if(lineTables.includes(table))return {type:'Feature',id:row.trench_id??row.observation_id,geometry:{type:'LineString',coordinates:[[row.start_x_m,row.start_y_m],[row.end_x_m,row.end_y_m]]},properties:{...row}};
       const {x_m,y_m,...properties}=row;
       return {type:'Feature',id:table==='surface_geochemistry'?row.sample_id+'-'+row.analyte:row.observation_id,geometry:{type:'Point',coordinates:[x_m,y_m]},properties};
     })};
@@ -450,6 +467,8 @@ const ObservationImport = (() => {
     const holes=t.borehole_collars||[],vertical=holes.filter(r=>r.dip_deg===-90), inclined=holes.filter(r=>r.dip_deg!==-90);
     Object.assign(s,summarizeHoles(holes),{vertical_hole_count:vertical.length,inclined_hole_count:inclined.length,
       surface_sample_count:unique(t.surface_geochemistry||[],'sample_id'),outcrop_count:(t.outcrop_observations||[]).length,
+      surface_infill_sample_count:unique((t.surface_geochemistry||[]).filter(r=>r.sampling_method==='infill_soil_sample'),'sample_id'),
+      surface_contact_count:(t.surface_contacts||[]).length,
       terrain_observation_count:(t.terrain_observations||[]).length,magnetic_observation_count:(t.magnetic_observations||[]).length,
       gamma_observation_count:(t.gamma_observations||[]).length,geophysical_observation_count:unique([...(t.magnetic_observations||[]),...(t.gamma_observations||[])],'station_id'),
       trench_count:(t.trenches||[]).length,trench_sample_count:unique(t.trench_samples||[],'sample_id'),
@@ -469,8 +488,11 @@ const ObservationImport = (() => {
         const rock=rocks.get(row.observed_rock_id);bundle.rock_catalog.push({id:rock.id,name:rock.name,color:rock.color});known.add(rock.id);
       }
     }
+    for(const row of t.surface_contacts||[])for(const id of [row.rock_a_id,row.rock_b_id])if(!known.has(id)&&rocks.has(id)){
+      const rock=rocks.get(id);bundle.rock_catalog.push({id:rock.id,name:rock.name,color:rock.color});known.add(id);
+    }
     bundle.geojson??={};
-    for(const table of changed)if(pointTables.includes(table)||table==='trenches'){
+    for(const table of changed)if(pointTables.includes(table)||lineTables.includes(table)){
       const layer=geojsonLayer(bundle,table);bundle.geojson[layer.name]=layer;
     }
   }

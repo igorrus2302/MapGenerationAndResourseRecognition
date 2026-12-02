@@ -49,6 +49,15 @@ def point_geojson(name, rows, dimensions):
     }
 
 
+def line_geojson(name, rows, dimensions, identifier="observation_id"):
+    layer = point_geojson(name, (), dimensions)
+    layer["features"] = [{"type": "Feature", "id": row[identifier], "properties": dict(row),
+                          "geometry": {"type": "LineString", "coordinates": [
+                              [row["start_x_m"], row["start_y_m"]], [row["end_x_m"], row["end_y_m"]]]}}
+                         for row in rows]
+    return layer
+
+
 def split_legacy_geophysical_bundle(bundle):
     """Expose older combined records as two tables, preserving their original references."""
     source = bundle["tables"]

@@ -3,6 +3,7 @@
   "title": "Первая разведочная экспедиция",
   "date": "2026-10-22",
   "ideal": false,
+  "surface_grid_spacing_m": 1,
   "drilling": {
     "layout": "hybrid",
     "hole_count": 64,
@@ -11,6 +12,7 @@
     "depth_mode": "to_bottom",
     "depth_m": 300,
     "sample_length_m": 5,
+    "core_resampling": {"enabled": true, "sample_length_m": 1, "max_intervals_per_hole": 12},
     "orientations": [
       {"azimuth_deg": 0, "dip_deg": -90},
       {"azimuth_deg": 0, "dip_deg": -90},
@@ -53,6 +55,7 @@
     "enabled": true,
     "layout": "grid",
     "point_count": 100,
+    "infill_point_count": 40,
     "sample_material": "soil",
     "sampling_depth_from_m": 0.2,
     "sampling_depth_to_m": 0.4,
@@ -60,13 +63,17 @@
     "analytes": [
       {"analyte": "Cu", "unit": "% Cu", "detection_limit": 0.0005, "background_grade": 0.002, "response_factor": 0.05, "depth_decay_m": 60, "lateral_spread_m": 35, "background_scale_m": 100, "background_variation_fraction": 0.3},
       {"analyte": "Fe", "unit": "% Fe", "detection_limit": 0.01, "background_grade": 1.0, "response_factor": 0.05, "depth_decay_m": 40, "lateral_spread_m": 35, "background_scale_m": 100, "background_variation_fraction": 0.2},
-      {"analyte": "Au", "unit": "g/t Au", "detection_limit": 0.001, "background_grade": 0.002, "response_factor": 0.02, "depth_decay_m": 50, "lateral_spread_m": 40, "background_scale_m": 100, "background_variation_fraction": 0.4}
+      {"analyte": "Au", "unit": "g/t Au", "detection_limit": 0.001, "background_grade": 0.002, "response_factor": 0.02, "depth_decay_m": 50, "lateral_spread_m": 40, "background_scale_m": 100, "background_variation_fraction": 0.4},
+      {"analyte": "Mn", "unit": "% Mn", "detection_limit": 0.002, "background_grade": 0.06, "response_factor": 0.04, "depth_decay_m": 35, "lateral_spread_m": 35, "background_scale_m": 100, "background_variation_fraction": 0.25},
+      {"analyte": "P₂O₅", "unit": "% P₂O₅", "detection_limit": 0.01, "background_grade": 0.15, "response_factor": 0.05, "depth_decay_m": 30, "lateral_spread_m": 35, "background_scale_m": 100, "background_variation_fraction": 0.25},
+      {"analyte": "Cr₂O₃", "unit": "% Cr₂O₃", "detection_limit": 0.001, "background_grade": 0.02, "response_factor": 0.035, "depth_decay_m": 30, "lateral_spread_m": 35, "background_scale_m": 100, "background_variation_fraction": 0.3}
     ]
   },
   "outcrops": {
     "enabled": true,
     "point_count": 400,
-    "position_sigma_m": 1.5
+    "position_sigma_m": 1.5,
+    "survey_contacts": true
   },
   "terrain_survey": {
     "enabled": true,
