@@ -355,18 +355,40 @@ PRELIMINARY_SCRIPT = r'''
             status.textContent = 'Не удалось собрать наблюдения по этой карте. Попробуйте ещё раз.';
             return;
           }
-          let active, page = 0;
+          let active, page = 0, useReadings = false;
           const selectedPoints = new Map();
           const pointFilter = element('preliminaryPointFilter');
+          const tableMode = element('preliminaryTableMode');
+          const jump = element('preliminaryJump');
           const buttons = addMethodButtons(methods, 'preliminarySections', activate);
           const activeTable = () => methods[active].table;
           const activeRows = () => results[activeTable()] || [];
+          const surfaceGrid = () => observations?.surface_grid;
+          const encodedReadings = () => surfaceGrid()?.channels?.[activeTable()]?.values ?? SURFACE_GRID_READINGS[activeTable()];
           const selectedPoint = () => selectedPoints.get(active) ?? '';
           const selectedRow = () => activeRows().find(row => row.observation_id === selectedPoint());
           function renderTable() {
+            if (useReadings) {
+              const grid = surfaceGrid();
+              jump.max = Math.ceil(grid.point_count / pageSize);
+              page = Math.max(0, Math.min(page, jump.max - 1));
+              jump.value = String(page + 1);
+              const {rows, fields} = surfaceReadingPage(grid, activeTable(), encodedReadings(), page, pageSize);
+              renderObservationRows('preliminary', fields, rows, page, 'Измерения отсутствуют', grid.point_count);
+              return;
+            }
             const rows = selectedPoint() ? activeRows().filter(row => row.observation_id === selectedPoint()) : activeRows();
             page = renderObservationRows('preliminary', tableFields[activeTable()], rows,
                                          page, 'Для этого раздела пока нет наблюдений');
+          }
+          function renderTableMode() {
+            const available = Boolean(encodedReadings());
+            element('preliminaryTableModeControl').classList.toggle('hidden', !available);
+            element('preliminaryJumpControl').classList.toggle('hidden', !useReadings);
+            if (observations) element('preliminaryImportPanel').classList.toggle('hidden', useReadings);
+            tableMode.value = useReadings ? 'readings' : 'summary';
+            element('downloadPreliminaryCsv').textContent = available ? 'CSV сводки' : 'CSV всей таблицы';
+            element('downloadPreliminaryGeoJson').textContent = available ? 'GeoJSON сводки' : 'Скачать GeoJSON';
           }
           function renderMap() {
             drawPreliminaryMap(active, activeRows(), settings[active] ?? settings[methods[active].archiveSetting] ?? {}, selectedPoint(), results.terrain_observations || []);
@@ -390,11 +412,16 @@ PRELIMINARY_SCRIPT = r'''
             if (id && !activeRows().some(row => row.observation_id === id)) return;
             selectedPoints.set(active, id);
             pointFilter.value = id;
+            if (id && useReadings) {
+              useReadings = false;
+              renderTableMode();
+            }
             page = 0; renderMap(); renderTable();
           }
           let updateImportHint=()=>{};
-          function activate(key) {
+          function activate(key, keepMode = false) {
             active = key;
+            if (!keepMode) useReadings = Boolean(encodedReadings());
             updateImportHint();
             page = 0;
             for (const [name, method] of Object.entries(methods)) {
@@ -405,9 +432,25 @@ PRELIMINARY_SCRIPT = r'''
             pointFilter.innerHTML = '<option value="">Все наблюдения</option>' + activeRows().map(row => `<option value="${escape(row.observation_id)}">${escape(row.observation_id)} · X ${number(row.x_m)}, Y ${number(row.y_m)} м</option>`).join('');
             pointFilter.value = selectedPoint();
             pointFilter.disabled = !activeRows().length;
+            renderTableMode();
             renderMap();
             renderTable();
           }
+          tableMode.addEventListener('change', () => {
+            useReadings = tableMode.value === 'readings' && Boolean(encodedReadings());
+            if (useReadings) {
+              selectedPoints.delete(active);
+              pointFilter.value = '';
+            }
+            page = 0;
+            renderTableMode(); renderMap(); renderTable();
+          });
+          jump.addEventListener('change', () => {
+            if (!useReadings) return;
+            const requested = Number(jump.value);
+            if (Number.isFinite(requested) && requested >= 1) page = Math.floor(requested) - 1;
+            renderTable();
+          });
           pointFilter.addEventListener('change', () => selectPoint(pointFilter.value));
           for (const id of ['outcropMap', 'terrainSurveyMap', 'geophysicalMap', 'surfaceContactMap']) {
             const map = element(id);
@@ -450,7 +493,7 @@ PRELIMINARY_SCRIPT = r'''
           element('preliminaryNext').addEventListener('click', () => { page++; renderTable(); });
           activate(keys[0]);
           updateImportHint=setupImportControls('preliminary',activeTable,()=>[activeTable()],()=>'',updateExpeditionStart);
-          refreshPreliminary=()=>activate(active);
+          refreshPreliminary=()=>activate(active, true);
           element('preliminaryEmpty').classList.add('hidden');
           element('preliminaryContent').classList.remove('hidden');
           buttons[keys[0]].focus();

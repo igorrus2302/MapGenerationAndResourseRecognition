@@ -282,7 +282,7 @@ for (const prefix of ['preliminary','field']) {
 }
 
 if (!observations) {
-  if (hasSurvey) assert.match(get('preliminaryTableBody').innerHTML, /(?:MAG|GAM|TER|OUT)-0001/);
+  if (hasSurvey) assert.match(get('preliminaryTableBody').innerHTML, /(?:MAG|GAM|TER|OUT)-0001|MET-1/);
   const expectedContacts = process.argv.find(arg=>arg.startsWith('--contacts-expected='));
   if (expectedContacts) {
     const expected = JSON.parse(fs.readFileSync(expectedContacts.slice('--contacts-expected='.length),'utf8'));
@@ -687,6 +687,29 @@ if (!observations) {
   const fieldTable = get('observationTableHead').innerHTML;
   get('tab-preliminary').click();
   const selectSurvey = name => surveyButtons.find(button => button.dataset.method === name).click();
+  function checkSurfaceReadings(table) {
+    const encoded = vm.runInContext('SURFACE_GRID_READINGS', context)[table];
+    if (!encoded) return;
+    const total = observations.surface_grid.point_count;
+    const number = value => value.toLocaleString('ru-RU', {maximumFractionDigits: 8});
+    const body = get('preliminaryTableBody');
+    const mode = get('preliminaryTableMode');
+    assert.equal(mode.value, 'readings');
+    assert.equal(get('preliminaryCount').textContent, `${number(total)} записей`);
+    assert.equal((body.innerHTML.match(/<tr>/g) ?? []).length, Math.min(50, total));
+    assert.ok(body.innerHTML.includes(`<td>${number(Buffer.from(encoded,'base64').readFloatLE(0))}</td>`));
+    if (total > 50) {
+      get('preliminaryNext').click();
+      assert.match(body.innerHTML, /<td>MET-51<\/td>/);
+      const jump = get('preliminaryJump');
+      jump.value = String(Math.ceil(total / 50));
+      jump.fire('change');
+      assert.ok(body.innerHTML.includes(`<td>MET-${total}</td>`));
+      assert.ok(get('preliminaryNext').disabled);
+    }
+    mode.value = 'summary';
+    mode.fire('change');
+  }
   function checkPreliminarySelection(map, rows) {
     const filter = get('preliminaryPointFilter');
     assert.equal(filter.disabled, !rows.length);
@@ -731,6 +754,7 @@ if (!observations) {
     assert.ok(!get('terrainSurveyMap').innerHTML.includes('NaN'));
     assert.equal((get('terrainSurveyMap').innerHTML.match(/<circle/g) || []).length, terrain.length);
     if (terrain.length) assert.match(get('terrainSurveyMap').innerHTML, /data-survey-raster/);
+    checkSurfaceReadings('terrain_observations');
     assert.match(get('preliminaryTableHead').innerHTML, /Тип рельефа/);
     checkPreliminarySelection('terrainSurveyMap', terrain);
     get('downloadPreliminaryGeoJson').click();
@@ -747,6 +771,7 @@ if (!observations) {
       assert.match(get('geophysicalMap').innerHTML, magnetic ? /нТл/ : /имп\/с/);
       assert.match(get('geophysicalMap').innerHTML, /data-survey-raster/);
     }
+    checkSurfaceReadings(table);
     assert.match(get('preliminaryTableHead').innerHTML, magnetic ? /magnetic_anomaly_nt/ : /gamma_count_rate_cps/);
     assert.doesNotMatch(get('preliminaryTableHead').innerHTML, magnetic ? /gamma_count_rate_cps/ : /magnetic_anomaly_nt/);
     checkPreliminarySelection('geophysicalMap', field);
@@ -825,6 +850,8 @@ if (!observations) {
     const method=table==='terrain_observations'?'terrain_survey':table;
     if(observations.tables[table]?.length){
       get('tab-preliminary').click();selectSurvey(method);
+      get('preliminaryTableMode').value = 'summary';
+      get('preliminaryTableMode').fire('change');
       const original=observations.tables[table].length;
       const manual={...observations.tables[table][0],observation_id:'MANUAL-UI-SURVEY-TEST',x_m:observations.campaign.width_m/2,y_m:observations.campaign.height_m/2};
       if(manual.station_id)manual.station_id='MANUAL-STATION-TEST';

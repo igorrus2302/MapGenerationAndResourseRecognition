@@ -142,9 +142,12 @@ WORKSPACE_PANELS = r'''
           <div><h3 id="preliminaryDataTitle"></h3><span id="preliminaryCount" class="muted" aria-live="polite"></span></div>
           <div class="data-downloads"><button id="downloadPreliminaryGeoJson">Скачать GeoJSON</button><button id="downloadPreliminaryCsv">CSV всей таблицы</button><button id="downloadFullSurfaceGrid" class="hidden">Полная сетка · JSON</button></div>
         </div>
+        <div class="selection-controls hidden" id="preliminaryTableModeControl">
+          <label>Данные таблицы<select id="preliminaryTableMode"><option value="readings">Исходные измерения</option><option value="summary">Сводка и ручной импорт</option></select></label>
+        </div>
         __PRELIMINARY_IMPORT__
         <div class="table-scroll"><table class="observation-table"><thead id="preliminaryTableHead"></thead><tbody id="preliminaryTableBody"></tbody></table></div>
-        <div class="table-footer"><span id="preliminaryPageInfo" aria-live="polite"></span><div class="page-buttons"><button id="preliminaryPrevious">← Назад</button><button id="preliminaryNext">Далее →</button></div></div>
+        <div class="table-footer"><span id="preliminaryPageInfo" aria-live="polite"></span><div class="page-buttons"><label id="preliminaryJumpControl" class="hidden">Страница <input id="preliminaryJump" type="number" min="1" step="1" value="1"></label><button id="preliminaryPrevious">← Назад</button><button id="preliminaryNext">Далее →</button></div></div>
       </div>
     </div>
   </section>
@@ -651,18 +654,20 @@ WORKSPACE_SCRIPT = r'''
         element('qcFilterLabel').classList.toggle('hidden', activeTable !== 'quality_control');
         page = renderObservationRows('observation', fields, rows, page, 'Нет наблюдений для выбранных фильтров');
       }
-      function renderObservationRows(prefix, fields, rows, requestedPage, emptyMessage) {
-        const page = Math.max(0, Math.min(requestedPage, Math.ceil(rows.length / pageSize) - 1));
+      function renderObservationRows(prefix, fields, rows, requestedPage, emptyMessage, totalRows = null) {
+        const count = totalRows ?? rows.length;
+        const page = Math.max(0, Math.min(requestedPage, Math.ceil(count / pageSize) - 1));
+        const visible = totalRows === null ? rows.slice(page * pageSize, (page + 1) * pageSize) : rows;
         element(prefix + 'TableHead').innerHTML = '<tr>' + fields.map(field => `<th scope="col" title="${escape(field)}">${escape(fieldNames[field] || field)}</th>`).join('') + '</tr>';
-        element(prefix + 'TableBody').innerHTML = rows.slice(page * pageSize, (page + 1) * pageSize).map(row => '<tr>' + fields.map(field => {
+        element(prefix + 'TableBody').innerHTML = visible.map(row => '<tr>' + fields.map(field => {
           const value = row[field];
           const display = value === null || value === undefined || value === '' ? '—' : typeof value === 'number' ? ((field==='magnetic_susceptibility_si'||field==='magnetic_sigma_si')?value.toLocaleString('ru-RU',{maximumFractionDigits:9}):number(value)) : categoryNames[value] || value;
           return `<td>${escape(display)}</td>`;
         }).join('') + '</tr>').join('') || `<tr><td colspan="${fields.length}">${emptyMessage}</td></tr>`;
-        element(prefix + 'Count').textContent = `${number(rows.length)} записей`;
-        element(prefix + 'PageInfo').textContent = rows.length ? `${page * pageSize + 1}–${Math.min(rows.length, (page + 1) * pageSize)} из ${number(rows.length)} · пустые значения обозначены «—»` : 'Нет записей';
+        element(prefix + 'Count').textContent = `${number(count)} записей`;
+        element(prefix + 'PageInfo').textContent = count ? `${page * pageSize + 1}–${Math.min(count, (page + 1) * pageSize)} из ${number(count)}${totalRows === null ? ' · пустые значения обозначены «—»' : ''}` : 'Нет записей';
         element(prefix + 'Previous').disabled = page === 0;
-        element(prefix + 'Next').disabled = (page + 1) * pageSize >= rows.length;
+        element(prefix + 'Next').disabled = (page + 1) * pageSize >= count;
         return page;
       }
       element('observationHoleFilter').addEventListener('change', () => {

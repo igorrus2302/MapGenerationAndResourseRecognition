@@ -1,6 +1,27 @@
 """Standalone viewer counterpart of the packed preliminary surface survey."""
 
 SURFACE_GRID_SCRIPT = r'''
+      const surfaceReadingViews = new Map();
+      function surfaceReadingPage(grid, table, encoded, page, size) {
+        if (!surfaceReadingViews.has(table)) {
+          const bytes = Uint8Array.from(atob(encoded), character => character.charCodeAt(0));
+          surfaceReadingViews.set(table, new DataView(bytes.buffer));
+        }
+        const view = surfaceReadingViews.get(table);
+        const field = grid.channels[table].field;
+        const start = page * size;
+        const end = Math.min(start + size, grid.point_count);
+        const center = (i, extent) => i * grid.spacing_m + Math.min(grid.spacing_m, extent - i * grid.spacing_m) / 2;
+        const rows = [];
+        for (let index = start; index < end; index++) {
+          rows.push({observation_id: `MET-${index + 1}`,
+            x_m: center(index % grid.columns, grid.width_m),
+            y_m: center(Math.floor(index / grid.columns), grid.height_m),
+            [field]: view.getFloat32(index * 4, true)});
+        }
+        return {rows, fields: ['observation_id', 'x_m', 'y_m', field]};
+      }
+
       function collectDenseSurface(plan, elevation, sampled) {
         const {channels, columns, rows, spacing_m: spacing} = plan.surface_grid;
         const steps = (size, count, modelCount) => Array.from({length: count}, (_, i) => {

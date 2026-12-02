@@ -209,6 +209,7 @@ HTML_TEMPLATE = r'''<!doctype html>
     const MAP_DATA = __MAP_DATA__;
     const MAP_SEED_TEXT = __MAP_SEED_TEXT__;
     const OBSERVATION_DATA = __OBSERVATION_DATA__;
+    const SURFACE_GRID_READINGS = __SURFACE_GRID_READINGS__;
     const OBSERVATION_IMPORT_ROCKS = __OBSERVATION_IMPORT_ROCKS__;
     const OBSERVATION_IMPORT_XLSX = __OBSERVATION_IMPORT_XLSX__;
     const RECOGNITION_DATA = __RECOGNITION_DATA__;
@@ -941,6 +942,8 @@ def build_viewer(data: dict[str, Any], path: str | Path, *, observations: dict[s
     if expedition_collected is None:
         expedition_collected = observations is not None and observations.get("stage") != "preliminary"
     public_observations = json.dumps(surface_grid_public(observations), ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("</", "<\\/")
+    grid_channels = ((observations or {}).get("surface_grid") or {}).get("channels", {})
+    surface_readings = {name: channel["values"] for name, channel in grid_channels.items() if "values" in channel}
     public_recognition = json.dumps(recognition, ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("</", "<\\/")
     if observation_config is None and observations is None:
         config_path = PROJECT_ROOT / "config/observations.json"
@@ -989,6 +992,7 @@ def build_viewer(data: dict[str, Any], path: str | Path, *, observations: dict[s
     quality_reports = render_quality_reports(data, recognition, mineral_catalog=mineral_catalog,
                                              observation_seed=observation_seed, observations=observations)
     data_replacements = {"__QUALITY_REPORTS_HTML__": quality_reports, "__OBSERVATION_DATA__": public_observations, "__RECOGNITION_DATA__": public_recognition,
+                         "__SURFACE_GRID_READINGS__": json.dumps(surface_readings, separators=(",", ":")).replace("</", "<\\/"),
                          "__OBSERVATION_IMPORT_ROCKS__": embedded_rocks,
                          "__OBSERVATION_IMPORT_XLSX__": json.dumps(template_bytes),
                          "__MAP_DATA__": embedded, "__MAP_SEED_TEXT__": json.dumps(str(data.get("seed", 0))).replace("</", "<\\/"),
