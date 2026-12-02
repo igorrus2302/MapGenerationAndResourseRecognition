@@ -6,8 +6,8 @@
   "surface_grid_spacing_m": 1,
   "drilling": {
     "layout": "hybrid",
-    "hole_count": 64,
-    "random_fraction": 0.75,
+    "hole_count": 256,
+    "random_fraction": 0.5,
     "coverage_layout": "stratified",
     "depth_mode": "to_bottom",
     "depth_m": 300,
@@ -54,8 +54,8 @@
   "surface_geochemistry": {
     "enabled": true,
     "layout": "grid",
-    "point_count": 100,
-    "infill_point_count": 40,
+    "point_count": 1600,
+    "infill_point_count": 240,
     "sample_material": "soil",
     "sampling_depth_from_m": 0.2,
     "sampling_depth_to_m": 0.4,
@@ -71,20 +71,20 @@
   },
   "outcrops": {
     "enabled": true,
-    "point_count": 400,
+    "point_count": 1600,
     "position_sigma_m": 1.5,
     "survey_contacts": true
   },
   "terrain_survey": {
     "enabled": true,
-    "point_count": 400,
+    "point_count": 900,
     "elevation_sigma_m": 0.25,
     "slope_threshold_deg": 7,
     "local_relief_threshold_m": 3
   },
   "geophysical_survey": {
     "enabled": true,
-    "point_count": 400,
+    "point_count": 900,
     "position_sigma_m": 1.5,
     "magnetic_sigma_nt": 1,
     "gamma_sigma_cps": 0.2,
@@ -93,8 +93,8 @@
   "trenches": {
     "enabled": true,
     "layout": "adaptive",
-    "trench_count": 5,
-    "length_m": 300,
+    "trench_count": 24,
+    "length_m": 500,
     "azimuth_deg": 90,
     "depth_m": 2,
     "width_m": 1,

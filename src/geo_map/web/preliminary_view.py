@@ -365,16 +365,39 @@ PRELIMINARY_SCRIPT = r'''
           const activeRows = () => results[activeTable()] || [];
           const surfaceGrid = () => observations?.surface_grid;
           const encodedReadings = () => surfaceGrid()?.channels?.[activeTable()]?.values ?? SURFACE_GRID_READINGS[activeTable()];
+          const hasReadings = () => Boolean(encodedReadings() ||
+            (SURFACE_GRID_ENDPOINT && location.protocol !== 'file:' && surfaceGrid()?.channels?.[activeTable()]));
           const selectedPoint = () => selectedPoints.get(active) ?? '';
           const selectedRow = () => activeRows().find(row => row.observation_id === selectedPoint());
-          function renderTable() {
+          let tableRequest = 0;
+          async function renderTable() {
+            const request = ++tableRequest;
             if (useReadings) {
               const grid = surfaceGrid();
+              const table = activeTable();
+              const encoded = encodedReadings();
               jump.max = Math.ceil(grid.point_count / pageSize);
               page = Math.max(0, Math.min(page, jump.max - 1));
               jump.value = String(page + 1);
-              const {rows, fields} = surfaceReadingPage(grid, activeTable(), encodedReadings(), page, pageSize);
-              renderObservationRows('preliminary', fields, rows, page, 'Измерения отсутствуют', grid.point_count);
+              try {
+                let readings;
+                if (encoded) {
+                  readings = surfaceReadingPage(grid, table, encoded, page, pageSize);
+                } else {
+                  const params = new URLSearchParams({table, start: page * pageSize, count: pageSize});
+                  const response = await fetch(SURFACE_GRID_ENDPOINT + '?' + params);
+                  if (!response.ok) throw new Error('Не удалось получить измерения');
+                  readings = await response.json();
+                }
+                if (request === tableRequest) {
+                  renderObservationRows('preliminary', readings.fields, readings.rows, page, 'Измерения отсутствуют', grid.point_count);
+                }
+              } catch {
+                if (request === tableRequest) {
+                  const fields = ['observation_id', 'x_m', 'y_m', grid.channels[table].field];
+                  renderObservationRows('preliminary', fields, [], page, 'Не удалось загрузить измерения', grid.point_count);
+                }
+              }
               return;
             }
             const rows = selectedPoint() ? activeRows().filter(row => row.observation_id === selectedPoint()) : activeRows();
@@ -382,7 +405,7 @@ PRELIMINARY_SCRIPT = r'''
                                          page, 'Для этого раздела пока нет наблюдений');
           }
           function renderTableMode() {
-            const available = Boolean(encodedReadings());
+            const available = hasReadings();
             element('preliminaryTableModeControl').classList.toggle('hidden', !available);
             element('preliminaryJumpControl').classList.toggle('hidden', !useReadings);
             if (observations) element('preliminaryImportPanel').classList.toggle('hidden', useReadings);
@@ -421,7 +444,7 @@ PRELIMINARY_SCRIPT = r'''
           let updateImportHint=()=>{};
           function activate(key, keepMode = false) {
             active = key;
-            if (!keepMode) useReadings = Boolean(encodedReadings());
+            if (!keepMode) useReadings = hasReadings();
             updateImportHint();
             page = 0;
             for (const [name, method] of Object.entries(methods)) {
@@ -437,7 +460,7 @@ PRELIMINARY_SCRIPT = r'''
             renderTable();
           }
           tableMode.addEventListener('change', () => {
-            useReadings = tableMode.value === 'readings' && Boolean(encodedReadings());
+            useReadings = tableMode.value === 'readings' && hasReadings();
             if (useReadings) {
               selectedPoints.delete(active);
               pointFilter.value = '';

@@ -13,7 +13,7 @@ from geo_map.observations.observations import (PRELIMINARY_TABLES, generate_obse
                                   generate_preliminary_observations, save_preliminary_observations,
                                   save_observations)
 from geo_map.web.workspace_server import expedition_input, serve_workspace
-from geo_map.observations.surface_grid import analysis_tables, iter_grid_rows, surface_grid_public
+from geo_map.observations.surface_grid import analysis_tables, iter_grid_rows, surface_grid_public, surface_reading_page
 
 
 class WorkspaceStagesTests(unittest.TestCase):
@@ -66,6 +66,11 @@ class WorkspaceStagesTests(unittest.TestCase):
         self.assertEqual(raw[9], (9.5, .5, 4.5, 4.5, 0.))
         self.assertEqual(raw[10], (10.5, .5, 5.5, 5.5, 0.))
         self.assertEqual(raw[-1][:2], (19.5, 9.5))
+        page = surface_reading_page(grid, "gamma_observations", 8, 5)
+        self.assertEqual(
+            [(row["x_m"], row["y_m"], row["gamma_count_rate_cps"]) for row in page["rows"]],
+            [row[:3] for row in raw[8:13]],
+        )
         rows = preliminary["tables"]["gamma_observations"]
         self.assertEqual([row["gamma_count_rate_cps"] for row in rows], [1.25, 8.75])
         self.assertEqual(grid["analysis_tables"]["gamma_observations"][0]["gamma_count_rate_cps"], 5.)
@@ -158,6 +163,8 @@ class WorkspaceStagesTests(unittest.TestCase):
                     handler.send_header = lambda *args: None
                     handler.end_headers = lambda: None
                     getattr(handler, "do_" + method)()
+                    if method == "GET" and path == "/":
+                        return result[0][0], handler.wfile.getvalue()
                     return result[0]
 
                 def serve_forever(self):
@@ -181,6 +188,13 @@ class WorkspaceStagesTests(unittest.TestCase):
                     test.assertEqual(status, 200)
                     grid = json.loads(archive.getvalue())["surface_grid"]
                     test.assertEqual(grid["point_count"], 200)
+                    readings_url = middle["surface_endpoint"] + "?table=terrain_observations"
+                    status, payload, _ = self.request("GET", readings_url + "&start=199&count=50")
+                    test.assertEqual(status, 200)
+                    test.assertEqual(json.loads(payload)["rows"], [
+                        {"observation_id": "MET-200", "x_m": 19.5, "y_m": 9.5, "surface_elevation_m": 0.},
+                    ])
+                    test.assertEqual(self.request("GET", readings_url + "&start=200&count=50")[0], 400)
                     test.assertEqual(self.request("POST", recognition_url)[0], 400)
                     test.assertEqual(self.request("POST", expedition_url)[0], 200)
                     test.assertEqual(self.request("POST", expedition_url)[0], 200)

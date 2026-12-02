@@ -17,7 +17,7 @@ from urllib.parse import urlsplit, parse_qs
 
 from .viewer import build_viewer, _manual_observation_bundle
 from ..observations.observations import PRELIMINARY_TABLES, TABLE_FIELDS, save_preliminary_observations, save_observations
-from ..observations.surface_grid import surface_grid_public
+from ..observations.surface_grid import surface_grid_public, surface_reading_page
 from ..data_exchange.server_import import import_observation_file
 from ..data_exchange.observation_documents import MAX_DOCUMENT_BYTES
 from ..recognition.recognition import save_recognition
@@ -131,6 +131,7 @@ def serve_workspace(data: dict[str, Any], observation_config: dict[str, Any],
     expedition_endpoint = "/expedition/" + secrets.token_urlsafe(24)
     recognition_endpoint = "/recognition/" + secrets.token_urlsafe(24)
     import_endpoint = "/import/" + secrets.token_urlsafe(24)
+    surface_endpoint = "/surface-readings/" + secrets.token_urlsafe(24)
     with TemporaryDirectory(prefix="geo-workspace-") as directory:
         initial = build_viewer(
             data, Path(directory) / "initial.html",
@@ -156,6 +157,7 @@ def serve_workspace(data: dict[str, Any], observation_config: dict[str, Any],
                 expedition_endpoint=None if expedition else expedition_endpoint,
                 recognition_endpoint=recognition_endpoint,
                 import_endpoint=import_endpoint if output_directory is not None else None,
+                surface_endpoint=surface_endpoint,
                 observation_seed=observation_seed, observation_config=observation_config,
                 mineral_catalog=mineral_catalog)
 
@@ -170,7 +172,8 @@ def serve_workspace(data: dict[str, Any], observation_config: dict[str, Any],
             if output_directory is not None:
                 path_json=Path(output_directory)/'observations/observations.json'
                 temp=path_json.with_suffix('.tmp')
-                temp.write_text(json.dumps(bundle,ensure_ascii=False,indent=2,allow_nan=False),encoding='utf-8')
+                with temp.open("w", encoding="utf-8") as stream:
+                    json.dump(bundle, stream, ensure_ascii=False, indent=2, allow_nan=False)
                 temp.replace(path_json)
 
         class Handler(BaseHTTPRequestHandler):
@@ -194,7 +197,23 @@ def serve_workspace(data: dict[str, Any], observation_config: dict[str, Any],
                 return body
 
             def do_GET(self) -> None:
-                path = urlsplit(self.path).path
+                url = urlsplit(self.path)
+                path = url.path
+                if path == surface_endpoint:
+                    with lock:
+                        grid = active_bundle.get("surface_grid")
+                    params = parse_qs(url.query)
+                    try:
+                        table = params["table"][0]
+                        start = int(params["start"][0])
+                        count = int(params["count"][0])
+                        if not grid or table not in grid["channels"] or not 0 <= start < grid["point_count"] or not 1 <= count <= 1000:
+                            raise ValueError
+                    except (KeyError, ValueError):
+                        self.send_json(400, {"ok": False, "error": "Некорректная страница метровых наблюдений"})
+                        return
+                    self.send_json(200, surface_reading_page(grid, table, start, count))
+                    return
                 if path == "/observations/observations.json" and output_directory is not None:
                     with lock:
                         archive = Path(output_directory) / "observations/observations.json"
@@ -215,8 +234,15 @@ def serve_workspace(data: dict[str, Any], observation_config: dict[str, Any],
                     self.send_error(404)
                     return
                 with lock:
-                    html = current.read_bytes()
-                self.send_bytes(200, html, "text/html; charset=utf-8")
+                    stream = current.open("rb")
+                    size = current.stat().st_size
+                with stream:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(size))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    shutil.copyfileobj(stream, self.wfile)
 
             def do_POST(self) -> None:
                 nonlocal current, preliminary, expedition_collected, recognition_collected, active_bundle

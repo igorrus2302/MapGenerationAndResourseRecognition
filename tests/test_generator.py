@@ -32,6 +32,8 @@ class GeneratorTests(unittest.TestCase):
             ROOT / "config/rocks.json",
             ROOT / "config/minerals.json",
         )
+        cls.config["map"].update(width_cells=100, height_cells=100, cell_size_m=10)
+        cls.config["deposit_generation"].pop("horizontal_radius_scale", None)
         cls.generated = generate_map(cls.config, seed=123)
 
     def test_same_seed_produces_same_geology(self) -> None:
@@ -123,7 +125,7 @@ class GeneratorTests(unittest.TestCase):
             all(deposit["origin"] == "generated" for deposit in self.generated["deposits"])
         )
 
-    def test_default_map_has_at_most_four_larger_deposits(self) -> None:
+    def test_deposit_count_limit_on_reference_map(self) -> None:
         self.assertEqual(self.config["deposit_generation"]["count"], [3, 4])
         self.assertGreaterEqual(len(self.generated["deposits"]), 3)
         self.assertLessEqual(len(self.generated["deposits"]), 4)

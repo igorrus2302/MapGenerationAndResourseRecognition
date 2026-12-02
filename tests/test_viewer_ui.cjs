@@ -829,7 +829,9 @@ if (!observations) {
       const folder = path.dirname(process.argv[2] || 'output/map/map_view.html');
       const savedSource = path.join(folder, 'observations', source.directory, 'observations.json');
       if (fs.existsSync(savedSource)) {
-        const saved = JSON.parse(fs.readFileSync(savedSource, 'utf8'));
+        // JSON.stringify normalizes negative zero in the browser download.
+        const saved = JSON.parse(fs.readFileSync(savedSource, 'utf8'),
+          (_key, value) => Object.is(value, -0) ? 0 : value);
         // The viewer upgrades legacy combined survey bundles to 1.7, but
         // leaves the archived source files and their original schema untouched.
         if (saved.schema_version === '1.6' && pack.schema_version === '1.7') {

@@ -1,9 +1,9 @@
 {
   "map": {
-    "width_cells": 100,
-    "height_cells": 100,
+    "width_cells": 250,
+    "height_cells": 250,
     "depth_cells": 50,
-    "cell_size_m": 10,
+    "cell_size_m": 40,
     "depth_step_m": 10
   },
   "terrain": {
@@ -94,6 +94,7 @@
   },
   "deposit_generation": {
     "count": [3, 4],
+    "horizontal_radius_scale": 4,
     "shape_irregularity": [0.18, 0.38],
     "vertical_irregularity": [0.12, 0.32],
     "noise_scale_cells": [2.5, 6.0],

@@ -145,9 +145,15 @@ class ServerWorkspaceImportTests(unittest.TestCase):
                     h=object.__new__(self.handler);h.path=path
                     h.headers={'Content-Length':str(len(body))}
                     h.rfile=io.BytesIO(body);result=[]
+                    h.wfile=io.BytesIO()
                     h.send_bytes=lambda *args:result.append(args)
                     h.send_error=lambda code:result.append((code,))
-                    getattr(h,'do_'+method)();return result[0]
+                    h.send_response=lambda status:result.append((status,))
+                    h.send_header=lambda *args:None
+                    h.end_headers=lambda:None
+                    getattr(h,'do_'+method)()
+                    if method=='GET' and path=='/':return result[0][0],h.wfile.getvalue()
+                    return result[0]
                 def serve_forever(self):
                     initial=json.loads(self.request('GET','/')[1]);endpoint=initial['import_endpoint']
                     pre=generate_preliminary_observations(truth,config,seed=17)

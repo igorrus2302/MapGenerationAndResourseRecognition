@@ -171,6 +171,14 @@ def _validate_config(config: dict[str, Any]) -> None:
         raise ValueError("Количество месторождений не может быть отрицательным")
     if count_high > 4:
         raise ValueError("На карте допускается не более четырёх месторождений")
+    radius_scale = deposit_generation.get("horizontal_radius_scale", 1)
+    if (
+        isinstance(radius_scale, bool)
+        or not isinstance(radius_scale, (int, float))
+        or not math.isfinite(radius_scale)
+        or radius_scale <= 0
+    ):
+        raise ValueError("deposit_generation.horizontal_radius_scale должен быть положительным числом")
     for key in (
         "shape_irregularity",
         "vertical_irregularity",
@@ -217,7 +225,7 @@ def _validate_config(config: dict[str, Any]) -> None:
                 "radius_x_m": width_m,
                 "radius_y_m": height_m,
             }.get(key)
-            if available_size is not None and low * 2 > available_size:
+            if available_size is not None and low * radius_scale * 2 > available_size:
                 raise ValueError(
                     f"Минимальный {key} для {mineral['id']} не помещается на карте"
                 )
@@ -972,10 +980,17 @@ def _generate_deposits(
     count_low, count_high = (int(value) for value in generation["count"])
     width_m = map_config["width_cells"] * map_config["cell_size_m"]
     height_m = map_config["height_cells"] * map_config["cell_size_m"]
+    radius_scale = generation.get("horizontal_radius_scale", 1)
+    horizontal_radii = {
+        definition["id"]: (
+            tuple(radius_scale * float(radius) for radius in definition["radius_x_m"]),
+            tuple(radius_scale * float(radius) for radius in definition["radius_y_m"]),
+        )
+        for definition in config["minerals"]
+    }
     candidate_sets: dict[str, list[dict[str, Any]]] = {}
     for definition in config["minerals"]:
-        minimum_radius_x = float(definition["radius_x_m"][0])
-        minimum_radius_y = float(definition["radius_y_m"][0])
+        (minimum_radius_x, _), (minimum_radius_y, _) = horizontal_radii[definition["id"]]
         minimum_clearance = max(minimum_radius_x, minimum_radius_y)
         candidate_sets[definition["id"]] = [
             candidate
@@ -1008,20 +1023,20 @@ def _generate_deposits(
 
     for index, definition in enumerate(selected_types):
         depth_low, depth_high = definition["allowed_depth_m"]
-        minimum_radius_x = float(definition["radius_x_m"][0])
-        minimum_radius_y = float(definition["radius_y_m"][0])
+        x_range, y_range = horizontal_radii[definition["id"]]
+        minimum_radius_x, minimum_radius_y = x_range[0], y_range[0]
         default_rotation = _sample_range(seed, 0, 180, "deposit-rotation", index)
         radius_x = round(
             min(
                 width_m / 2,
-                _sample_range(seed, *definition["radius_x_m"], "deposit-radius", index, "x"),
+                _sample_range(seed, *x_range, "deposit-radius", index, "x"),
             ),
             2,
         )
         radius_y = round(
             min(
                 height_m / 2,
-                _sample_range(seed, *definition["radius_y_m"], "deposit-radius", index, "y"),
+                _sample_range(seed, *y_range, "deposit-radius", index, "y"),
             ),
             2,
         )

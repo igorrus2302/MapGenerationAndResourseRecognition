@@ -5,6 +5,7 @@ from __future__ import annotations
 from array import array
 from base64 import b64decode, b64encode
 import math
+import struct
 import sys
 
 from .geophysical_observations import GEOPHYSICAL_TABLES
@@ -170,6 +171,32 @@ def surface_grid_public(observations):
     meta = {key: value for key, value in grid.items() if key not in {"analysis_tables", "channels", "preview_ids"}}
     meta["channels"] = {key: {"field": channel["field"]} for key, channel in grid["channels"].items()}
     return {**observations, "surface_grid": meta}
+
+
+def surface_reading_page(grid, name, start, count):
+    """Decode only the requested rows from a packed Base64 observation channel."""
+    columns, spacing = grid["columns"], grid["spacing_m"]
+    channel = grid["channels"][name]
+    stop = min(start + count, grid["point_count"])
+
+    # Three float32 values occupy exactly sixteen Base64 characters.
+    block = start // 3
+    encoded = channel["values"][block * 16:((stop + 2) // 3) * 16]
+    offset = (start - block * 3) * 4
+    raw = b64decode(encoded, validate=True)[offset:offset + (stop - start) * 4]
+    field = channel["field"]
+
+    def center(index, extent):
+        return index * spacing + min(spacing, extent - index * spacing) / 2
+
+    rows = [
+        {"observation_id": f"MET-{index + 1}",
+         "x_m": center(index % columns, grid["width_m"]),
+         "y_m": center(index // columns, grid["height_m"]),
+         field: value}
+        for index, (value,) in enumerate(struct.iter_unpack("<f", raw), start)
+    ]
+    return {"rows": rows, "fields": ["observation_id", "x_m", "y_m", field]}
 
 
 def iter_grid_rows(grid, names):

@@ -210,6 +210,7 @@ HTML_TEMPLATE = r'''<!doctype html>
     const MAP_SEED_TEXT = __MAP_SEED_TEXT__;
     const OBSERVATION_DATA = __OBSERVATION_DATA__;
     const SURFACE_GRID_READINGS = __SURFACE_GRID_READINGS__;
+    const SURFACE_GRID_ENDPOINT = __SURFACE_GRID_ENDPOINT__;
     const OBSERVATION_IMPORT_ROCKS = __OBSERVATION_IMPORT_ROCKS__;
     const OBSERVATION_IMPORT_XLSX = __OBSERVATION_IMPORT_XLSX__;
     const RECOGNITION_DATA = __RECOGNITION_DATA__;
@@ -672,11 +673,15 @@ HTML_TEMPLATE = r'''<!doctype html>
         ctx.stroke();
       }
 
-      for (let x = 10; x < geometry.columns; x += 10) {
-        gridLine(true, x, x % 50 === 0);
+      const targetStep = Math.max(50, 60 / Math.max(geometry.cellSize, .001));
+      const magnitude = 10 ** Math.floor(Math.log10(targetStep));
+      const labelStep = magnitude * [1, 2, 5, 10].find(factor => factor * magnitude >= targetStep);
+      const lineStep = labelStep / 5;
+      for (let x = lineStep; x < geometry.columns; x += lineStep) {
+        gridLine(true, x, x % labelStep === 0);
       }
-      for (let y = 10; y < geometry.rows; y += 10) {
-        gridLine(false, y, y % 50 === 0);
+      for (let y = lineStep; y < geometry.rows; y += lineStep) {
+        gridLine(false, y, y % labelStep === 0);
       }
 
       ctx.strokeStyle = 'rgba(37,54,46,.72)';
@@ -688,7 +693,6 @@ HTML_TEMPLATE = r'''<!doctype html>
       ctx.fillStyle = '#62675e';
       ctx.font = '11px system-ui, sans-serif';
       ctx.fillText('0 м', geometry.left - 2, geometry.top + geometry.gridHeight + 22);
-      const labelStep = geometry.cellSize * 50 >= 42 ? 50 : 100;
       ctx.textAlign = 'center';
       for (let x = labelStep; x < geometry.columns; x += labelStep) {
         ctx.fillText(
@@ -929,11 +933,10 @@ def build_viewer(data: dict[str, Any], path: str | Path, *, observations: dict[s
                  preliminary_collected: bool = False, expedition_endpoint: str | None = None,
                  expedition_collected: bool | None = None,
                  mineral_catalog: dict[str, Any] | None = None, import_endpoint: str | None = None,
-                 recognition_endpoint: str | None = None) -> Path:
+                 recognition_endpoint: str | None = None, surface_endpoint: str | None = None) -> Path:
     """Create an offline workspace for truth, surveys, fieldwork, recognition and comparison."""
     output_path = Path(path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    embedded = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
     legacy_survey = observations is not None and LEGACY_GEOPHYSICAL_TABLE in observations["tables"]
     if legacy_survey:
         observations = split_legacy_geophysical_bundle(observations)
@@ -941,10 +944,11 @@ def build_viewer(data: dict[str, Any], path: str | Path, *, observations: dict[s
         observations = with_magnetic_log_schema(observations)
     if expedition_collected is None:
         expedition_collected = observations is not None and observations.get("stage") != "preliminary"
-    public_observations = json.dumps(surface_grid_public(observations), ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("</", "<\\/")
     grid_channels = ((observations or {}).get("surface_grid") or {}).get("channels", {})
     surface_readings = {name: channel["values"] for name, channel in grid_channels.items() if "values" in channel}
-    public_recognition = json.dumps(recognition, ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("</", "<\\/")
+    if sum(map(len, surface_readings.values())) > 32 * 1024**2:
+        # A large survey is read from the local server and the original JSON export.
+        surface_readings = {}
     if observation_config is None and observations is None:
         config_path = PROJECT_ROOT / "config/observations.json"
         observation_config = json.loads(config_path.read_text(encoding="utf-8"))
@@ -971,7 +975,6 @@ def build_viewer(data: dict[str, Any], path: str | Path, *, observations: dict[s
             name: EXTRA_TABLE_FIELDS[name] for name in (*GEOPHYSICAL_TABLES.values(), "terrain_observations", "outcrop_observations", "surface_contacts")
         }
     manual_bundle = _manual_observation_bundle(data, observation_config) if observations is None and observation_config is not None else None
-    embedded_plan = json.dumps(preliminary_plan, ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("</", "<\\/")
     replacements = {
         "__WORKSPACE_STYLES__": WORKSPACE_STYLES,
         "__WORKSPACE_TABS__": WORKSPACE_TABS,
@@ -982,7 +985,6 @@ def build_viewer(data: dict[str, Any], path: str | Path, *, observations: dict[s
     # Insert each JSON literal once; strings inside the payload are never templates.
     reference_rocks = [{"id": rock["id"], "name": rock["name"], "color": rock["color"]}
                        for rock in data.get("rocks", [])]
-    embedded_rocks = json.dumps(reference_rocks, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
     workbook = PROJECT_ROOT / "templates/observations/manual/manual_observations.xlsx"
     template_bytes = base64.b64encode(workbook.read_bytes()).decode("ascii") if workbook.is_file() else ""
     document_templates = {}
@@ -991,20 +993,37 @@ def build_viewer(data: dict[str, Any], path: str | Path, *, observations: dict[s
         if template.is_file():document_templates[ext]=base64.b64encode(template.read_bytes()).decode("ascii")
     quality_reports = render_quality_reports(data, recognition, mineral_catalog=mineral_catalog,
                                              observation_seed=observation_seed, observations=observations)
-    data_replacements = {"__QUALITY_REPORTS_HTML__": quality_reports, "__OBSERVATION_DATA__": public_observations, "__RECOGNITION_DATA__": public_recognition,
-                         "__SURFACE_GRID_READINGS__": json.dumps(surface_readings, separators=(",", ":")).replace("</", "<\\/"),
-                         "__OBSERVATION_IMPORT_ROCKS__": embedded_rocks,
-                         "__OBSERVATION_IMPORT_XLSX__": json.dumps(template_bytes),
-                         "__MAP_DATA__": embedded, "__MAP_SEED_TEXT__": json.dumps(str(data.get("seed", 0))).replace("</", "<\\/"),
-                         "__PRELIMINARY_PLAN__": embedded_plan,
-                         "__MANUAL_OBSERVATION_DATA__": json.dumps(manual_bundle, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/"),
-                         "__PRELIMINARY_COLLECTED__": json.dumps(preliminary_collected),
-                         "__COLLECT_ENDPOINT__": json.dumps(collect_endpoint),
-                         "__EXPEDITION_ENDPOINT__": json.dumps(expedition_endpoint),
-                         "__RECOGNITION_ENDPOINT__": json.dumps(recognition_endpoint),
-                         "__OBSERVATION_IMPORT_ENDPOINT__": json.dumps(import_endpoint),
-                         "__OBSERVATION_DOCUMENT_TEMPLATES__": json.dumps(document_templates),
-                         "__EXPEDITION_COLLECTED__": json.dumps(expedition_collected)}
-    html = re.sub("|".join(data_replacements), lambda match: data_replacements[match.group()], html)
-    output_path.write_text(html, encoding="utf-8")
+    data_replacements = {
+        "__OBSERVATION_DATA__": surface_grid_public(observations),
+        "__RECOGNITION_DATA__": recognition,
+        "__SURFACE_GRID_READINGS__": surface_readings,
+        "__SURFACE_GRID_ENDPOINT__": surface_endpoint,
+        "__OBSERVATION_IMPORT_ROCKS__": reference_rocks,
+        "__OBSERVATION_IMPORT_XLSX__": template_bytes,
+        "__MAP_DATA__": data,
+        "__MAP_SEED_TEXT__": str(data.get("seed", 0)),
+        "__PRELIMINARY_PLAN__": preliminary_plan,
+        "__MANUAL_OBSERVATION_DATA__": manual_bundle,
+        "__PRELIMINARY_COLLECTED__": preliminary_collected,
+        "__COLLECT_ENDPOINT__": collect_endpoint,
+        "__EXPEDITION_ENDPOINT__": expedition_endpoint,
+        "__RECOGNITION_ENDPOINT__": recognition_endpoint,
+        "__OBSERVATION_IMPORT_ENDPOINT__": import_endpoint,
+        "__OBSERVATION_DOCUMENT_TEMPLATES__": document_templates,
+        "__EXPEDITION_COLLECTED__": expedition_collected,
+    }
+    quality_key = "__QUALITY_REPORTS_HTML__"
+    encoder = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    with output_path.open("w", encoding="utf-8") as stream:
+        start = 0
+        for match in re.finditer("|".join([quality_key, *data_replacements]), html):
+            stream.write(html[start:match.start()])
+            key = match.group()
+            if key == quality_key:
+                stream.write(quality_reports)
+            else:
+                for chunk in encoder.iterencode(data_replacements[key]):
+                    stream.write(chunk.replace("</", "<\\/"))
+            start = match.end()
+        stream.write(html[start:])
     return output_path

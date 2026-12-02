@@ -510,7 +510,8 @@ def _save_bundle(bundle: dict[str, Any], directory: str | Path, *, group_tables:
         return folder / f"{name}.{extension}"
 
     output = directory / "observations.json"
-    output.write_text(json.dumps(bundle, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+    with output.open("w", encoding="utf-8") as stream:
+        json.dump(bundle, stream, ensure_ascii=False, indent=2, allow_nan=False)
     for name, fields in bundle["table_fields"].items():
         if table_names is not None and name not in table_names:
             continue
