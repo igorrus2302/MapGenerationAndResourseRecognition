@@ -115,7 +115,7 @@ def _validate_config(config: dict[str, Any], dimensions: dict[str, Any], surface
     holes = _plan_holes(dimensions, drilling, seed=0)
     if drilling.get("depth_mode") == "to_bottom":
         finish_at_bottom(holes, surface, manual=layout == "manual")
-    validate_gamma_logging(config, _legacy_log_holes(holes, drilling))
+    validate_gamma_logging(config, holes)
     validate_magnetic_logging(config, holes)
     planned_samples = planned_core_samples(holes, drilling)
     noise = config.get("noise", {})
@@ -203,13 +203,6 @@ def _plan_holes(dimensions: dict[str, Any], drilling: dict[str, Any], seed: int,
         target_boreholes(holes, bounds, dimensions, geophysical_channels or {},
                          drilling.get("random_fraction", DEFAULT_RANDOM_FRACTION), soil_anomalies, surface_contacts)
     return holes
-
-
-def _legacy_log_holes(holes, drilling):
-    """Retain the nominal range of the existing radiological measurements."""
-    if drilling.get('depth_mode') != 'to_bottom':
-        return holes
-    return [{**h, 'depth_m': min(h['depth_m'], drilling['depth_m'])} for h in holes]
 
 
 def generate_preliminary_observations(truth_map: dict[str, Any], config: dict[str, Any], seed: int | None = None) -> dict[str, Any]:
@@ -307,7 +300,7 @@ def generate_observations(truth_map: dict[str, Any], config: dict[str, Any], see
     terrain_adjustments = [] if bottom_mode else validate_or_repair_holes(holes, sampler.surface, manual=drilling.get("layout") == "manual")
     # Validate the actual lengths after the preliminary survey, not just the
     # nominal length or the provisional plan used in configuration validation.
-    validate_gamma_logging(config, _legacy_log_holes(holes, drilling))
+    validate_gamma_logging(config, holes)
     validate_magnetic_logging(config, holes)
     expected_samples = planned_core_samples(holes, drilling)
     validate_extensions(config, dimensions, expected_samples, expected_samples*len(config['analytes']))
@@ -343,10 +336,7 @@ def generate_observations(truth_map: dict[str, Any], config: dict[str, Any], see
         lithology = []
         parts = sampler.borehole_segments(hole, 0, depth)
         if gamma_logger:
-            logging_hole = _legacy_log_holes([hole], drilling)[0]
-            # The new model depth does not extend the radiological survey range.
-            logging_parts = parts if logging_hole['depth_m'] == depth else sampler.borehole_segments(hole, 0, logging_hole['depth_m'])
-            gamma_logger.log(logging_hole, logging_parts, append)
+            gamma_logger.log(hole, parts, append)
         if magnetic_logger:
             magnetic_logger.log(hole, parts, append)
         for part in parts:
@@ -481,9 +471,9 @@ def generate_observations(truth_map: dict[str, Any], config: dict[str, Any], see
             "Отметка устья и отметки обнажений заданы относительно общего нулевого уровня. Глубины почвенных и траншейных проб отсчитываются от местной поверхности.",
             "В скважинных и траншейных пробах содержание постоянно внутри сохранённого интервала минерализации; вне таких интервалов принято нулевым. Для почвенной геохимии используется отдельная условная модель фона и переноса.",
             "Шаг опробования не повышает пространственное разрешение исходной модели.",
-            *(["В режиме до дна длины скважин определяются геометрией карты. Обычные измерения продолжаются до забоя; диапазон радиологических измерений не расширяется."] if bottom_mode else []),
-            "Гамма-каротаж моделирует локальный отклик пород вдоль ствола. Это условный измерительный канал, независимый от отбора проб.",
-            "Магнитный каротаж измеряет объёмную магнитную восприимчивость (СИ) вдоль ствола; моделируется локальный отклик пород и магнитных руд, независимо от отбора керна.",
+            *(["В режиме до дна длина ствола определяется геометрией карты. После номинальной длины лабораторная панель керна включает обычные компоненты."] if bottom_mode else []),
+            "Гамма-каротаж моделирует локальный отклик пород от устья до забоя. Это условный измерительный канал, независимый от отбора проб.",
+            "Магнитный каротаж моделирует объёмную магнитную восприимчивость (СИ) пород и магнитных руд от устья до забоя независимо от отбора керна.",
             "Результат с квалификатором lt означает содержание ниже указанного предела обнаружения, а не измеренный ноль.",
             "Ориентация разлома записывается при ориентированном керне. Ориентация поверхностного контакта оценивается по локальной геометрии выходов пород, когда достаточно точек.",
             "Фон и перенос поверхностной геохимии — условная синтетическая модель. Алмазы, уголь и составные показатели для почв не поддерживаются.",

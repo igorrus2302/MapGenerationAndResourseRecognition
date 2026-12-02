@@ -221,13 +221,14 @@ class InclinedBoreholeTests(unittest.TestCase):
         self.stepped_terrain(first=8.,second=-4.)
         self.config['drilling']={'layout':'grid','hole_count':2,'depth_mode':'to_bottom','depth_m':16,
                                  'sample_length_m':5,'dip_deg':-90}
+        self.config['downhole_gamma']={'enabled':True,'interval_m':2}
         self.config['downhole_magnetic']={'enabled':True,'interval_m':2}
         result=self.generate();self.assertEqual(result['plan']['depth_mode'],'to_bottom')
         tables=result['tables'];holes=tables['borehole_collars']
         self.assertEqual([h['total_depth_m'] for h in holes],[38.,26.])
         for h in holes:
             self.assertAlmostEqual(point(h,h['total_depth_m'])[2]-h['collar_elevation_m'],30.)
-            for name in ('borehole_lithology','borehole_assays','downhole_properties','downhole_magnetic'):
+            for name in ('borehole_lithology','borehole_assays','downhole_properties','downhole_gamma','downhole_magnetic'):
                 rows=[r for r in tables[name] if r['hole_id']==h['hole_id']]
                 self.assertTrue(rows)
                 self.assertAlmostEqual(max(r['to_m'] for r in rows),h['total_depth_m'])
@@ -236,6 +237,8 @@ class InclinedBoreholeTests(unittest.TestCase):
         self.stepped_terrain(first=8.,second=-4.)
         self.config['drilling']={'layout':'grid','hole_count':3,'depth_mode':'to_bottom','depth_m':300,
                                 'sample_length_m':5,'orientations':[{'dip_deg':-60,'azimuth_deg':90}]}
+        self.config['downhole_gamma']={'enabled':True,'interval_m':1}
+        self.config['downhole_magnetic']={'enabled':True,'interval_m':1}
         result=self.generate();self.assertEqual(result['summary']['hole_count'],3)
         self.assertTrue(result['plan']['angle_adjustments'])
         for h in result['tables']['borehole_collars']:
@@ -243,6 +246,11 @@ class InclinedBoreholeTests(unittest.TestCase):
             self.assertAlmostEqual(z-h['collar_elevation_m'],30.)
             self.assertTrue(-1e-6<=x<=20+1e-6 and -1e-6<=y<=10+1e-6)
             self.assertLessEqual(h['dip_deg'],-60)
+            for name in ('downhole_gamma', 'downhole_magnetic'):
+                rows = [row for row in result['tables'][name] if row['hole_id'] == h['hole_id']]
+                self.assertEqual(rows[0]['from_m'], 0.)
+                self.assertEqual(rows[-1]['to_m'], h['total_depth_m'])
+                self.assertTrue(all(left['to_m'] == right['from_m'] for left, right in zip(rows, rows[1:])))
 
     def test_bottom_mode_rejects_infeasible_manual_direction(self):
         self.config['drilling']['depth_mode']='to_bottom'
